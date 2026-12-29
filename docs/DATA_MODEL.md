@@ -167,6 +167,14 @@ Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprad
 
 `captura_itens.chave` é gerada de `nome_padrao`. `v_itens_de_sempre` junta notinhas confirmadas do casal e compras fechadas sem notinha; o intervalo médio aparece a partir de 3 compras em dias diferentes.
 
+### `rachas` e `racha_pessoas` (migration 056)
+Compra rachada com amigos. O gasto fica só com a parte de casa (`expenses`, `expense_installments` ou `gastos_pessoais`); a dos amigos é "a receber" de `dono_id`, quem pagou. Por isso saldo, metas e resumos não mudam. `valor_total_centavos` guarda a compra inteira.
+
+- Status da pessoa: `falta`, `pago` (o gasto não muda) ou `perdoado` (não vai pagar: a parte volta para o gasto).
+- Escrita só por `rachar_gasto`, `marcar_racha_pessoa`, `lembrar_racha` e `desfazer_racha` (recusada se alguém já pagou).
+- `v_a_receber`: o que falta receber por racha. Do casal, os dois leem, e a tela mostra só para quem pagou; "Só meu", só o dono lê.
+- Compra parcelada e conta fixa não racham.
+
 ### `captura_tokens` (migration 048)
 Token do Atalho do iPhone. Só o SHA-256, um ativo por pessoa. Sem policies: acesso apenas via `service_role`.
 

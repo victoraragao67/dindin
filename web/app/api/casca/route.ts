@@ -4,6 +4,8 @@ import { destinoDoCasal, getCasal } from '@/lib/supabase/get-casal'
 import { calcularSaldo } from '@/lib/saldo'
 import { COLUNAS_CONTA, semTabela } from '@/lib/contas/pendentes'
 import { lerAprendizados } from '@/lib/captura/aprendizados'
+import { lerAReceber } from '@/lib/racha/ler'
+import { todayBRTStr } from '@/lib/date'
 import { ehAdmin } from '@/lib/admin/check-admin'
 import type { ContaPendente } from '@/lib/contas/agrupar'
 import type { RespostaCasca } from '@/lib/casca'
@@ -28,7 +30,7 @@ export async function GET() {
   if (destino) return responder({ destino })
 
   const supabase = createClient()
-  const [pessoas, categorias, pendentes, saldo, fixas, contas, aprendizados] = await Promise.all([
+  const [pessoas, categorias, pendentes, saldo, fixas, contas, aprendizados, aReceber] = await Promise.all([
     supabase.from('users').select('id, apelido, tema, email'),
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
     // A RLS já deixa de fora as pessoais do outro
@@ -40,12 +42,14 @@ export async function GET() {
     supabase.from('v_recurring_imbalance').select('apelido, saldo_liquido_centavos'),
     supabase.from('v_contas_pendentes').select(COLUNAS_CONTA).eq('casal_id', casal.casalId!),
     lerAprendizados(supabase, casal.casalId!, user.id),
+    // Só para quem pagou, e só quando chega o dia de cobrar
+    lerAReceber(supabase, { casalId: casal.casalId!, dono: user.id, ate: todayBRTStr() }).catch(() => undefined),
   ])
 
   // Resposta pela metade apagaria dados bons guardados no aparelho
   const falha = [pessoas, categorias, pendentes, saldo, fixas, contas].find(r => r.error && !(r === contas && semTabela(r.error)))?.error
-  if (falha || !aprendizados) {
-    console.error('[api/casca]', falha?.message ?? 'aprendizados')
+  if (falha || !aprendizados || aReceber === undefined) {
+    console.error('[api/casca]', falha?.message ?? (aprendizados ? 'racha' : 'aprendizados'))
     return Response.json({ erro: 'dados' }, { status: 503 })
   }
 
@@ -64,6 +68,7 @@ export async function GET() {
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
       contas:     (contas.data ?? []) as unknown as ContaPendente[],
       aprendizados,
+      aReceber,
       em:         new Date().toISOString(),
     },
   })

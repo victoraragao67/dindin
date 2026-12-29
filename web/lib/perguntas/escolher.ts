@@ -10,7 +10,7 @@ import type { Consulta } from './tipos'
  */
 
 const Escolha = z.object({
-  funcao: z.enum(['saldo_do_casal', 'meu_mes', 'casal_mes', 'itens_mercado', 'ultimos', 'fora']),
+  funcao: z.enum(['saldo_do_casal', 'meu_mes', 'casal_mes', 'itens_mercado', 'ultimos', 'a_receber', 'fora']),
   categoria_id: z.number().int().nullish(),
   escopo: z.enum(['todos', 'meus', 'casal', 'pessoal']).nullish(),
 })
@@ -24,6 +24,7 @@ Funções:
 - casal_mes: quanto o casal gastou num mês, ou em que gastou mais.
 - itens_mercado: quais itens ou tipos de produto o casal comprou mais num mês.
 - ultimos: lista dos gastos mais recentes.
+- a_receber: quanto amigos ainda devem à pessoa por compras rachadas.
 - fora: qualquer outra coisa. Exemplos: gastos só do parceiro, conselho, previsão, preço de um item, comparação entre períodos, dia ou semana, contas a vencer, lista de compras.
 Na dúvida, fora.
 
@@ -42,7 +43,7 @@ export async function escolherConsulta(
   const lido = Escolha.safeParse(await gerarJson(instrucao(categorias, !!parceiro), JSON.stringify({ pergunta: texto }), { maxTokens: 200, timeoutMs: 8000 }))
   if (!lido.success || lido.data.funcao === 'fora') return { funcao: 'fora', motivo: 'assunto' }
   const { funcao, escopo } = lido.data
-  if (funcao === 'saldo_do_casal') return { funcao }
+  if (funcao === 'saldo_do_casal' || funcao === 'a_receber') return { funcao }
 
   // Mês, quantidade e categoria são conferidos aqui, não aceitos da IA
   const categoria_id = categorias.find(c => c.id === lido.data.categoria_id)?.id ?? null

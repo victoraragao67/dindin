@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { semTabela } from '@/lib/contas/pendentes'
 import { currentMonthRange } from '@/lib/date'
 import { ListaGastosClient } from './lista-gastos-client'
 import type { Categoria } from './novo-gasto-modal'
@@ -59,7 +60,17 @@ export async function ListaGastos({ currentApelido = '', apelidos, categorias }:
 
   const installments = (data as unknown as Installment[]) ?? []
 
-  return <ListaGastosClient installments={installments} currentApelido={currentApelido} apelidos={apelidos} categorias={categorias} />
+  const ids = installments.filter(i => i.expenses.origem === 'pwa').map(i => i.expenses.id)
+  const { data: rachas, error: erroRacha } = ids.length
+    ? await supabase.from('rachas').select('expense_id').in('expense_id', ids) : { data: [], error: null }
+  if (erroRacha && !semTabela(erroRacha)) console.error('[ListaGastos] rachas:', erroRacha.code)
+
+  return (
+    <ListaGastosClient
+      installments={installments} currentApelido={currentApelido} apelidos={apelidos} categorias={categorias}
+      rachados={(rachas ?? []).map(r => r.expense_id as string)}
+    />
+  )
 }
 
 export function ListaGastosSkeleton() {

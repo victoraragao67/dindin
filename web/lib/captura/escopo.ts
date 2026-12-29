@@ -1,3 +1,4 @@
+import { mencionaRacha } from '../racha/mencao'
 import { categoriaPorRegra, normalizar, numerosDoTexto, valorPorRegra, type CategoriaCaptura } from './texto'
 
 /**
@@ -21,6 +22,9 @@ export const MAX_GASTOS = 10
 const PESSOAL = /\b(?:so|somente|apenas)\s+(?:meu|minha|meus|minhas)\b|\bpessoa(?:l|is)\b|\b(?:pra|para)\s+mim\b/
 // "dividir em 3x" é parcela; "da casa da minha mãe" não é a nossa casa
 const CASAL = /\bnoss[oa]s?\b|\bda casa\b(?!\s+d[aeo]s?\b)|\bdividir\b(?!\s+em\s+\d)/
+/** "Dividir com 3 amigos" não diz que o gasto é do casal */
+const ehDoCasal = (t: string, parceiro: string | null | undefined) =>
+  CASAL.test(mencionaRacha(t, parceiro) ? t.replace(/\bdividir\b/g, ' ') : t)
 /** "esse é só meu" fala de um gasto; "só meu" solto pode falar de todos */
 const APONTA_UM = /\b(?:ess[ea]|est[ea]|isso|isto|aquel[ea]|ultim[oa])\b/
 
@@ -54,7 +58,7 @@ export function sinalDeEscopo(
 ): { escopo: Escopo; duvida: boolean } | null {
   const t = normalizar(texto)
   if (PESSOAL.test(t)) return { escopo: 'pessoal', duvida: false }
-  if (CASAL.test(t)) return { escopo: 'casal', duvida: false }
+  if (ehDoCasal(t, apelidoParceiro)) return { escopo: 'casal', duvida: false }
   return sugerePessoal(t, praParceiro(apelidoParceiro)) ? { escopo: 'pessoal', duvida: true } : null
 }
 
@@ -136,7 +140,7 @@ export function separarGastos(
     const t = normalizar(inteiro)
     const sinal = sinalDeEscopo(inteiro, apelidoParceiro)
     // "80 no mercado nosso e 40 meu": o "nosso" é de um valor, não dos dois
-    const misturado = numerosDoTexto(inteiro).length > 1 && CASAL.test(t) && (PESSOAL.test(t) || sugerePessoal(t, parceiro))
+    const misturado = numerosDoTexto(inteiro).length > 1 && ehDoCasal(t, apelidoParceiro) && (PESSOAL.test(t) || sugerePessoal(t, parceiro))
     const escopo = misturado ? 'pessoal' : sinal?.escopo ?? seletor
     const varios = lista.filter(x => numerosDoTexto(x.texto).length > 0).length > 1
     return [{

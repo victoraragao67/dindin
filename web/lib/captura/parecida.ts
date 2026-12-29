@@ -1,4 +1,5 @@
 import type { createClient } from '../supabase/server'
+import { semTabela } from '../contas/pendentes'
 import { formatDate } from '../date'
 import { formatCurrency } from '../money'
 import { somarDias } from './texto'
@@ -48,8 +49,8 @@ export async function buscarParecida(
 ): Promise<Parecida | null> {
   const desde = new Date(Date.now() - DIAS * 86_400_000).toISOString()
   const [de, ate] = [somarDias(q.data_compra, -1), somarDias(q.data_compra, 1)]
-  const [gastos, capturas, pessoas, categorias] = await Promise.all([
-    db.from('expenses').select('categoria_id, data_compra, created_at, capturas(id, criado_por, captura_itens(id))')
+  const [gastos, capturas, pessoas, categorias, rachados] = await Promise.all([
+    db.from('expenses').select('id, categoria_id, data_compra, created_at, capturas(id, criado_por, captura_itens(id))')
       .eq('casal_id', q.casalId).eq('origem', 'pwa').eq('cancelado', false).eq('valor_total_centavos', q.valor_centavos)
       .gte('data_compra', de).lte('data_compra', ate).gte('created_at', desde),
     db.from('capturas').select('id, criado_por, categoria_id, data_compra, created_at, captura_itens(id)')
@@ -58,8 +59,11 @@ export async function buscarParecida(
       .gte('data_compra', de).lte('data_compra', ate).gte('created_at', desde),
     db.from('users').select('id, apelido'),
     db.from('categories').select('id, nome').eq('casal_id', q.casalId),
+    // O gasto rachado guarda só a parte de casa: o que se compara é a compra inteira
+    db.from('rachas').select('valor_total_centavos, expense_id, expenses!inner(id, categoria_id, data_compra, created_at, cancelado, capturas(id, criado_por, captura_itens(id)))')
+      .eq('casal_id', q.casalId).eq('escopo', 'casal').gte('created_at', desde),
   ])
-  const falha = [gastos, capturas, pessoas, categorias].find(r => r.error)?.error
+  const falha = [gastos, capturas, pessoas, categorias, rachados].find(r => r.error && !(r === rachados && semTabela(r.error)))?.error
   if (falha) {
     // Perguntar é um cuidado a mais: se a busca falhar, o gasto não se perde por isso
     console.error('[parecida]', falha.code)
@@ -68,8 +72,15 @@ export async function buscarParecida(
 
   type Linha = { id: string; criado_por: string; captura_itens: Itens }
   const captura = (c: Linha | undefined) => (c ? { id: c.id, temItens: c.captura_itens.length > 0 } : null)
+  type Gasto = { id: string; categoria_id: number; data_compra: string; created_at: string; capturas: unknown }
+  const rachas = (rachados.data ?? []) as unknown as { valor_total_centavos: number; expense_id: string; expenses: Gasto & { cancelado: boolean } }[]
+  const inteiros = rachas
+    .filter(r => r.valor_total_centavos === q.valor_centavos && !r.expenses.cancelado && r.expenses.created_at >= desde
+      && r.expenses.data_compra >= de && r.expenses.data_compra <= ate)
+    .map(r => r.expenses)
+  const daCompra = ((gastos.data ?? []) as Gasto[]).filter(g => !rachas.some(r => r.expense_id === g.id))
   const achada = escolherParecida(q, [
-    ...(gastos.data ?? []).map((g): Candidata => {
+    ...[...daCompra, ...inteiros].map((g): Candidata => {
       const c = ([] as Linha[]).concat((g.capturas ?? []) as Linha[])[0]
       return { categoria_id: g.categoria_id, data_compra: g.data_compra, criada_em: g.created_at, registrada: true, autor_id: c?.criado_por ?? null, captura: captura(c) }
     }),

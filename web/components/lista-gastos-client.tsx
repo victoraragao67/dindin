@@ -34,9 +34,11 @@ type Props = {
   currentApelido?: string
   apelidos?: [string, string]
   categorias?: Categoria[]
+  /** Gastos rachados com amigos: o valor mostrado é só a parte de casa */
+  rachados?: string[]
 }
 
-export function ListaGastosClient({ installments, currentApelido = '', apelidos, categorias }: Props) {
+export function ListaGastosClient({ installments, currentApelido = '', apelidos, categorias, rachados = [] }: Props) {
   const router = useRouter()
   const [gastoSelecionado, setGastoSelecionado] = useState<GastoSelecionado | null>(null)
   const [editandoGasto, setEditandoGasto] = useState<GastoInitial | null>(null)
@@ -82,6 +84,7 @@ export function ListaGastosClient({ installments, currentApelido = '', apelidos,
       divisao:         exp.divisao as GastoSelecionado['divisao'],
       split_pagador_pct: exp.split_pagador_pct,
       data_compra:     exp.data_compra,
+      rachado:         rachados.includes(exp.id),
     })
   }
 
@@ -97,6 +100,7 @@ export function ListaGastosClient({ installments, currentApelido = '', apelidos,
       split_pagador_pct:    gasto.split_pagador_pct,
       data_compra:          gasto.data_compra,
       descricao:            gasto.descricao,
+      rachado:              gasto.rachado,
     })
     setModalOpen(true)
   }

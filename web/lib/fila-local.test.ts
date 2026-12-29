@@ -246,6 +246,39 @@ describe('escopo e ajustes', () => {
   })
 })
 
+describe('rachar ao confirmar', () => {
+  const plano = { titulo: 'Jantar', pessoas: [{ nome: 'Ana', valor_centavos: 2000 }], lembrar: 3 as const }
+  const racha = { id: 'r', titulo: 'Jantar', escopo: 'casal' as const, dono_id: ANA, total: 8000, data_compra: '2026-12-29', cobrar_em: null, pessoas: [] }
+  const novo = (extra: Partial<ItemFila> = {}) =>
+    memoria(item('a', { enviado: true, racha: { plano }, decisao: { tipo: 'confirmar', gasto, racha: true }, ...extra }))
+  const com = (racha?: object): ApiFila => ({ ...servidor().api, confirmar: async () => ({ ok: { status: 'confirmada', racha } }) })
+
+  it('guarda o racha como ficou no banco', async () => {
+    const fila = novo()
+    await subirFila(fila, com({ data: racha }), ANA)
+    expect(fila.ver('a')).toMatchObject({ feito: 'confirmada', racha: { feito: racha } })
+  })
+  it('registrou e não rachou: fica o plano, para tentar de novo', async () => {
+    const fila = novo()
+    await subirFila(fila, com({ error: 'x' }), ANA)
+    expect(fila.ver('a')).toMatchObject({ feito: 'confirmada', racha: { plano, erro: 'x' } })
+    // A primeira resposta se perdeu: o servidor só diz que já está registrado
+    const outra = novo()
+    await subirFila(outra, com(), ANA)
+    expect(outra.ver('a')).toMatchObject({ feito: 'confirmada', racha: { plano, erro: '' } })
+  })
+  it('sem internet: o gasto fica na fila e o racha espera outro toque', async () => {
+    for (const extra of [{}, { enviado: false }, { versao: 2 }]) {
+      const fila = novo(extra)
+      const cai = async () => ({ falha: 'rede' as const })
+      expect(await subirFila(fila, { ...servidor().api, guardar: cai, ajustar: cai, confirmar: cai }, ANA)).toBe('rede')
+      expect(fila.ver('a')).toMatchObject({ feito: null, decisao: { tipo: 'confirmar', racha: false }, racha: { plano } })
+      await subirFila(fila, com(), ANA)
+      expect(fila.ver('a')).toMatchObject({ feito: 'confirmada', racha: { plano } })
+    }
+  })
+})
+
 describe('compra parecida', () => {
   const com = { autor: 'Beto', eu: false, valor_centavos: 8000, categoria: 'Mercado', data_compra: '2026-12-29', alvo: 'x' }
   const pergunta = async () => ({ ok: { status: 'parecida' as const, com } })

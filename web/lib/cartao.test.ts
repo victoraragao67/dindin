@@ -11,6 +11,30 @@ const dados: DadosCasca = {
 const ler = (texto: string, extra: Partial<ItemFila> = {}) =>
   lerCartao(novoItem('a', texto, '2026-12-29', 'ana', 1, extra), dados)
 
+describe('quando dá para rachar', () => {
+  const r = (texto: string, extra: Partial<ItemFila> = {}, d: DadosCasca = { ...dados, aReceber: [] }) =>
+    lerCartao(novoItem('a', texto, '2026-12-29', 'ana', 1, extra), d).racha
+  it('o texto abre a conta; sem falar em amigos, só o botão', () => {
+    expect(r('200 no mercado, jantar com 3 amigos')).toBe('aberto')
+    expect(r('80 no mercado')).toBe('oferecer')
+    expect(r('80 no mercado', { racha: {} })).toBe('aberto')
+    expect(r('200 no mercado, jantar com 3 amigos', { racha: false })).toBe('oferecer')
+    expect(r('80 no mercado, dividir com o Beto')).toBe('oferecer')
+  })
+  it('antes e depois do Certo; não enquanto registra', () => {
+    const decisao = { tipo: 'descartar' as const }
+    expect(r('80 no mercado', { decisao })).toBeNull()
+    expect(r('80 no mercado', { decisao, feito: 'confirmada' })).toBe('oferecer')
+    expect(r('80 no mercado', { feito: 'desfeita' })).toBeNull()
+  })
+  it('parcelado, sem valor, ou sem a 056: nada', () => {
+    expect(r('300 no mercado em 3x com 2 amigos')).toBeNull()
+    expect(r('mercado com amigos')).toBeNull()
+    expect(r('80 no mercado', {}, { ...dados, aReceber: null })).toBeNull()
+    expect(r('80 no mercado', {}, dados)).toBeNull()
+  })
+})
+
 describe('lerCartao', () => {
   it('registra o que está na tela', () => {
     expect(ler('80 no mercado').gasto).toEqual({

@@ -1,4 +1,5 @@
 import type { Escopo } from '../captura/escopo'
+import type { Racha } from '../racha/dividir'
 import type { Divida } from '../saldo'
 
 /** O que a IA e as regras podem escolher, e o que o código responde. Sem I/O e sem zod. */
@@ -14,6 +15,7 @@ export type Consulta =
   | { funcao: 'casal_mes'; mes: string; categoria_id: number | null }
   | { funcao: 'itens_mercado'; mes: string }
   | { funcao: 'ultimos'; n: number; escopo: Autoria; categoria_id: number | null }
+  | { funcao: 'a_receber' }
   | { funcao: 'fora'; motivo: Motivo }
 
 export type LinhaCategoria = { nome: string; emoji: string; centavos: number }
@@ -35,6 +37,11 @@ export type GastoRecente = {
   /** Só nos do casal */
   pagador: string | null
   fixa: boolean
+  /** O racha deste gasto; null = não rachado. Ausente = ainda não dá para rachar */
+  racha?: { id: string; total: number } | null
+  /** Só nos do casal: de quem é a parte de casa se nem todos participaram */
+  pagador_id?: string
+  divisao?: '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
 }
 export type Teto = { categoria_id: number; nome: string; mes: string; atual: number | null; sugerido: number }
 
@@ -43,8 +50,9 @@ export type RespostaPergunta =
   | { tipo: 'saldo'; divida: Divida | null; partes: { nome: string; centavos: number; credor: string }[] }
   | { tipo: 'meu'; mes: string; categoria: string | null; total: number; pessoal: number; casal: number; categorias: LinhaCategoria[] }
   | { tipo: 'casal'; mes: string; categoria: string | null; total: number; categorias: LinhaCategoria[] }
-  | { tipo: 'itens'; mes: string; total: number; notinhas: number; grupos: LinhaGrupo[]; itens: LinhaItem[]; teto: Teto | null }
+  | { tipo: 'itens'; mes: string; total: number; notinhas: number; grupos: LinhaGrupo[]; itens: LinhaItem[]; teto: Teto | null; rachada: boolean }
   | { tipo: 'ultimos'; gastos: GastoRecente[] }
+  | { tipo: 'a_receber'; rachas: Racha[] }
   | { tipo: 'fora'; motivo: Motivo }
 
 /** Diferença por unidade para a última compra do mesmo item */

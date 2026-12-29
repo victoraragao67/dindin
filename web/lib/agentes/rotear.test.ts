@@ -77,6 +77,13 @@ const FRASES: [string, AgenteId, Destino][] = [
   ['estou chegando no mercado', 'mercado', 'duvida'],
 ]
 
+describe('rachar com amigos', () => {
+  it.each([
+    ['200 no mercado, jantar com 3 amigos', 'dindin', 'registro'], ['racha com Ana e Caio', 'dindin', 'registro'], ['dividir com 3 amigos', 'mercado', 'registro'],
+    ['falta alguém pagar?', 'dindin', 'pergunta'], ['falta alguém pagar', 'mercado', 'pergunta'], ['quem me deve?', 'contas', 'pergunta'],
+  ] as const)('%s', (texto, aba, destino) => expect(rotear(texto, aba, categorias, 'Beto')).toBe(destino))
+})
+
 describe('rotear', () => {
   it.each(FRASES)('%s (%s) → %s', (texto, agente, destino) => {
     expect(rotear(texto, agente, categorias)).toBe(destino)

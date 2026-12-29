@@ -3,16 +3,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
-import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas } from '@/lib/agentes/registro'
+import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, carregarRacha, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas, type ModuloRacha } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
 import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
 import type { EnvioLocal } from '@/lib/arquivo-local'
 import { separarGastos, sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { assumirCampo } from '@/lib/campo'
+import { normalizar, numerosDoTexto } from '@/lib/captura/texto'
+import { mencionaRacha } from '@/lib/racha/mencao'
 import { camposPendentes } from '@/lib/captura/regra'
 import { divisaoDe, lerCartao, respostaDeValor, textoPrivacidade } from '@/lib/cartao'
-import { CHAVE_ESCOPO, CHAVE_TEMA, registrarAbertura, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
+import { CHAVE_ESCOPO, CHAVE_TEMA, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
   apiFila, compraAberta, corrigirNaRede, filaLocal, guardarDados, itemDoServidor, lerUltimosDados, listaPendente, naoEnviado, novoItem, refinarFila, resolvidosFora,
@@ -24,7 +26,7 @@ import { criarSincronizador } from '@/lib/sincronizador'
 import { CartaoGasto } from './cartao-gasto'
 import { Compositor } from './compositor'
 import { FaixaAgentes } from './faixa-agentes'
-import { FalaCartao, type Fala } from './fala'
+import type { Fala, FalaCartao as TelaFala } from './fala'
 import { IconeExemplo, IconePainel } from './icones'
 import type { AvisosGasto as TelaAvisos } from './avisos-gasto'
 import type { Notinha as TelaNotinha } from './notinha'
@@ -38,6 +40,8 @@ const carregarNotinha = () => import(/* webpackChunkName: "notinha" */ './notinh
 const carregarAvisos = () => import(/* webpackChunkName: "avisos" */ './avisos-gasto')
 /** Reduzir, enviar e mostrar o arquivo: já baixado quando a pessoa tocar */
 const carregarEnvio = () => import(/* webpackChunkName: "envio" */ './envio-arquivo')
+/** O que o DinDin responde quando a mensagem não é um gasto */
+const carregarFala = () => import(/* webpackChunkName: "fala" */ './fala')
 const carregarOuvindo = () => import(/* webpackChunkName: "ouvindo" */ './ouvindo')
 
 const podeGravar = () => typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
@@ -72,6 +76,8 @@ export function Conversa() {
   const [mercado, setMercado] = useState<ModuloMercado | null>(null)
   const [contas, setContas] = useState<ModuloContas | null>(null)
   const [perguntas, setPerguntas] = useState<ModuloPerguntas | null>(null)
+  const [racha, setRacha] = useState<ModuloRacha | null>(null)
+  const [fala, setFala] = useState<{ Tela: typeof TelaFala } | null>(null)
   const [avisos, setAvisos] = useState<{ Tela: typeof TelaAvisos } | null>(null)
   /** Conta nova sendo conferida: o texto que a pessoa escreveu */
   const [rascunho, setRascunho] = useState<string | null>(null)
@@ -248,6 +254,9 @@ export function Conversa() {
   const temAvisos = itens.some(i => i.parecida || i.aprendido)
   useEffect(() => { if (temAvisos) void carregarAvisos().then(m => setAvisos({ Tela: m.AvisosGasto })).catch(() => {}) }, [temAvisos])
 
+  const temFalas = falas.length > 0
+  useEffect(() => { if (temFalas) void carregarFala().then(m => setFala({ Tela: m.FalaCartao })).catch(() => {}) }, [temFalas])
+
   // "Na lista: Café" cobriria "Terminei a compra": some sozinho. Pergunta com botões fica.
   const avisoDaLista = falas.find(f => f.agente === 'mercado' && f.tipo === 'lista')
   useEffect(() => {
@@ -277,6 +286,7 @@ export function Conversa() {
   useEffect(() => {
     setPronto(true)
     void carregarEnvio().then(setEnvio).catch(() => {})
+    void carregarFala().catch(() => {})
     if (podeGravar()) {
       setGrava(true)
       // Já baixado quando a pessoa tocar
@@ -287,7 +297,8 @@ export function Conversa() {
     // Só a abertura de verdade: voltar do Painel não conta
     const abriu = performance.getEntriesByType('navigation')[0]
     if (!jaMediu && abriu && new URL(abriu.name).pathname === '/' && document.visibilityState === 'visible') {
-      registrarAbertura(todayBRTStr())
+      const ms = Math.round(performance.now())
+      void import(/* webpackChunkName: "envio" */ '@/lib/abertura').then(m => m.registrarAbertura(todayBRTStr(), ms)).catch(() => {})
     }
     jaMediu = true
 
@@ -351,6 +362,11 @@ export function Conversa() {
     ...itens.filter(i => i.autor),
     ...(dados?.pendentes ?? []).filter(p => !naFila.has(p.id)).map(p => itemDoServidor(p, dados!.eu.id)),
   ].sort((a, b) => a.criadoEm - b.criadoEm)
+  const temRacha = !!dados?.aReceber?.length || [...itens, ...doServidor].some(i => lerCartao(i, dados).racha === 'aberto')
+  const abrirRacha = useCallback(() => {
+    carregarRacha().then(setRacha).catch(() => setAviso('Não consegui abrir a conta do racha. Tente de novo com internet.'))
+  }, [])
+  useEffect(() => { if (temRacha) abrirRacha() }, [abrirRacha, temRacha])
   const daConversa = itens.filter(i => !i.autor)
   const ultimo = daConversa[daConversa.length - 1]
 
@@ -507,7 +523,13 @@ export function Conversa() {
         return setAviso(resposta)
       }
     }
-    const destino = d ? rotear(texto, aba, d.categorias) : 'registro'
+    // "Racha com 3 amigos", sem valor: é do gasto que está logo acima
+    if (d && aba === 'dindin' && ultimo && !numerosDoTexto(texto).length && mencionaRacha(normalizar(texto), d.parceiro?.apelido) === 'verbo'
+      && (esperaValor(ultimo) || lerCartao(ultimo, d).racha) && !(ultimo.racha && ultimo.racha.feito)) {
+      limpar()
+      return void await decidir(ultimo, { racha: { texto } })
+    }
+    const destino = d ? rotear(texto, aba, d.categorias, d.parceiro?.apelido) : 'registro'
     if (destino === 'registro') return registrar(texto)
     limpar()
     if (destino === 'conta') {
@@ -622,21 +644,6 @@ export function Conversa() {
     }, item)
   }
 
-  /** O formulário confirma pela fila, como o "Certo": a mesma pergunta e o mesmo aprendizado. */
-  async function confirmarEditado(item: ItemFila, gasto: NovoGastoInput) {
-    const { eu, parceiro } = dados!
-    const pagador = parceiro?.apelido === gasto.pagador_apelido ? parceiro : eu
-    const outro = pagador === eu ? parceiro : eu
-    await decidir(item, {
-      sugestao: {
-        ...lerCartao(item, dados).lido, valor_centavos: gasto.valor_total_centavos, categoria_id: gasto.categoria_id,
-        pagador_id: pagador.id, data_compra: gasto.data_compra!, descricao: gasto.descricao ?? null,
-      },
-      ajuste: { parcelas: gasto.parcelas, deQuem: gasto.divisao === 'so_pagador' ? pagador.id : gasto.divisao === 'so_outro' ? outro?.id : null },
-      decisao: { tipo: 'confirmar', gasto, corrigiu: gasto.categoria_id !== lerCartao(item, dados).categoria?.id },
-    })
-  }
-
   const cartao = (item: ItemFila) => (
     <CartaoGasto
       item={item}
@@ -649,6 +656,13 @@ export function Conversa() {
       onDescartar={() => decidir(item, { decisao: { tipo: 'descartar' } })}
       onDesfazer={() => decidir(item, { feito: null, decisao: { tipo: 'desfazer' } })}
       onTentar={() => sincronizar(false)}
+      onRachar={() => { abrirRacha(); void decidir(item, { racha: {} }) }}
+      conta={racha && dados && (
+        <racha.NoCartao
+          item={item} dados={dados} semRede={semRede}
+          onDecidir={m => void decidir(item, m)} onEditar={() => completar(item)} onMudou={() => sincronizar(true)}
+        />
+      )}
       onVerNotinha={() => void carregarNotinha()
         .then(m => setNotinha({ id: item.id, Tela: m.Notinha }))
         .catch(() => setAviso('Não consegui abrir a notinha. Tente de novo com internet.'))}
@@ -667,8 +681,9 @@ export function Conversa() {
   const exemplos = [parceiro ? 'Quanto a gente se deve?' : 'Meus últimos gastos', 'Quanto eu gastei este mês?', '60 na academia, só meu']
   const Modal = formulario?.Modal
   const naLista = agente === 'mercado'
-  const cartaoDaFala = (fala: Fala) => (
-    <FalaCartao
+  const Falar = fala?.Tela
+  const cartaoDaFala = (fala: Fala) => Falar && (
+    <Falar
       fala={fala}
       parceiro={parceiro}
       comBalao={fala.agente === 'dindin'}
@@ -688,7 +703,7 @@ export function Conversa() {
       {fala.tipo === 'pergunta' && dados && perguntas && (
         <perguntas.Resposta id={fala.id} texto={fala.texto} dados={dados} onMudou={() => sincronizar(true)} onPerguntar={perguntar} />
       )}
-    </FalaCartao>
+    </Falar>
   )
   const envioNaTela = (e: EnvioLocal) => envio && (
     <envio.EnvioArquivo
@@ -749,6 +764,7 @@ export function Conversa() {
       <main className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-4 pt-1">
         {dados && <Saldo dados={dados} agora={agora} />}
         {dados && contas && <contas.ContasPendentes dados={dados} quem={quem(dados.eu.id)} />}
+        {dados && racha && <racha.AReceber dados={dados} onMudou={() => sincronizar(true)} />}
 
         {doServidor.length > 0 && (
           <section aria-label="Para confirmar" className="flex shrink-0 flex-col gap-3.5">
@@ -869,7 +885,11 @@ export function Conversa() {
           apelidos={[dados.eu.apelido, dados.parceiro?.apelido ?? dados.eu.apelido]}
           categorias={dados.categorias}
           captura={formulario?.captura}
-          onCaptura={async gasto => { if (formulario?.item) await confirmarEditado(formulario.item, gasto); return null }}
+          onCaptura={async gasto => {
+            const { item } = formulario!
+            if (item) await decidir(item, (await import(/* webpackChunkName: "envio" */ '@/lib/editado')).editado(item, gasto, dados))
+            return null
+          }}
           onSuccess={() => { setFormulario(null); sincronizar(true) }}
         />
       )}

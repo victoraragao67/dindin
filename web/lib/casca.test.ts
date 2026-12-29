@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { mediana, somarAbertura, tempoDesde } from './casca'
+import { mediana, somarAbertura } from './abertura'
+import { tempoDesde } from './casca'
 
 describe('tempoDesde', () => {
   const agora = Date.parse('2026-12-29T12:00:00Z')

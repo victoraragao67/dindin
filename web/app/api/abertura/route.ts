@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ABERTURA_ALERTA_MS } from '@/lib/casca'
+import { ABERTURA_ALERTA_MS } from '@/lib/abertura'
 
 /**
  * POST /api/abertura — mediana diária do tempo até "campo pronto".

@@ -37,6 +37,11 @@ export const carregarPerguntas = () => import(/* webpackChunkName: "perguntas" *
 
 export type ModuloPerguntas = Awaited<ReturnType<typeof carregarPerguntas>>
 
+/** Rachar com amigos: carrega se o texto falar nisso, se tocar no botão ou se houver quem cobrar */
+export const carregarRacha = () => import(/* webpackChunkName: "racha" */ '@/components/assistente/racha')
+
+export type ModuloRacha = Awaited<ReturnType<typeof carregarRacha>>
+
 /** "?agente=mercado" → mercado; qualquer outra coisa é a conversa */
 export const agenteDaBusca = (busca: string): AgenteId =>
   AGENTES.find(a => a.id === new URLSearchParams(busca).get('agente'))?.id ?? 'dindin'

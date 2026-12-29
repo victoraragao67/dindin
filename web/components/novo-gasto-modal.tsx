@@ -14,7 +14,8 @@ export type { Categoria }
 type Divisao = '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
 
 export type RecorrenteInitial = RecorrenteInput & { id: string }
-export type GastoInitial = NovoGastoInput & { id: string }
+/** `rachado`: com amigos; o valor, quem pagou e a data só mudam desfazendo o racha */
+export type GastoInitial = NovoGastoInput & { id: string; rachado?: boolean }
 /** Captura da fila "a revisar": o que a sugestão não preencheu vem null */
 export type CapturaInitial = {
   id: string
@@ -68,6 +69,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
   const inputRef  = useRef<HTMLInputElement>(null)
   const dateRef   = useRef<HTMLInputElement>(null)
   const isRecorrente = modo === 'recorrente'
+  const rachado = !!editandoGasto?.rachado
   const titulo = isRecorrente
     ? (editando ? 'Editar recorrente' : 'Novo recorrente')
     : captura ? 'Completar gasto' : editandoGasto ? 'Editar gasto' : 'Novo gasto'
@@ -368,6 +370,8 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
                 inputMode="decimal"
                 value={displayValue}
                 onChange={handleValueChange}
+                readOnly={rachado}
+                aria-describedby={rachado ? 'rachado' : undefined}
                 placeholder="0,00"
                 autoComplete="off"
                 className="w-full rounded-xl pl-12 pr-4 py-4 text-2xl font-semibold focus:outline-none"
@@ -378,6 +382,11 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
                 }}
               />
             </div>
+            {rachado && (
+              <p id="rachado" className="text-sm mt-2" style={{ color: 'var(--ink)' }}>
+                Este gasto foi rachado. Desfaça o racha para mudar o valor, quem pagou ou a data: na conversa, peça “últimos gastos” e toque em “Ver racha”.
+              </p>
+            )}
           </div>
 
           {/* Categorias */}
@@ -426,7 +435,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
           </div>
 
           {/* Pago por */}
-          {!captura?.pessoal && <div>
+          {!captura?.pessoal && !rachado && <div>
             <p className="text-xs font-medium mb-3" style={{ color: 'var(--muted)' }}>PAGO POR</p>
             <div className="flex gap-3">
               {apelidos.map(ap => (
@@ -706,7 +715,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
           </div>}
 
           {/* ── Avançado — só para gastos: parcelas + data ─────── */}
-          {!isRecorrente && (
+          {!isRecorrente && !rachado && (
             <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--border)' }}>
               <button
                 onClick={() => setAvancadoOpen(v => !v)}

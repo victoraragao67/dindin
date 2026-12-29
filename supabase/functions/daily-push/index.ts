@@ -13,6 +13,9 @@
  *   3. pendentes      = capturas na fila "a revisar", na mesma escada ou no
  *                       próprio dia. Substitui as mensagens abaixo.
  *
+ *   4. cobrar         = amigos que ainda devem a este usuário, no dia escolhido e a
+ *                       cada 7 dias (até 3 vezes). Substitui todas as outras.
+ *
  *   risco + falta → mensagem COMBINADA (LLM)
  *   só risco      → mensagem de RISCO (LLM)
  *   só falta      → mensagem de FALTA DE USO (LLM)
@@ -24,6 +27,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
+import { MAX_LEMBRETES, paraCobrar, textoDoAviso, type RachaAberto } from './racha.ts'
 
 // ── Tipos ───────────────────────────────────────────────────
 
@@ -548,7 +552,18 @@ Deno.serve(async (_req: Request) => {
 
       const temRisco = riscoCategoria !== null
 
-      if (!temRisco && !faltaRegistro && !avisarPendentes) {
+      // Rachas com amigos: só de quem recebe, inclusive os de gasto pessoal
+      const { data: aReceber, error: erroRacha } = await supabase
+        .from('v_a_receber')
+        .select('racha_id, escopo, titulo, falta_centavos, cobrar_em, lembretes')
+        .eq('casal_id', casal.id)
+        .eq('dono_id', userId)
+        .lte('cobrar_em', hojeStr)
+        .lt('lembretes', MAX_LEMBRETES)
+      if (erroRacha) console.error('[daily-push] a receber:', erroRacha.code)
+      const cobrar = paraCobrar((aReceber ?? []) as RachaAberto[], hojeStr)
+
+      if (cobrar.length === 0 && !temRisco && !faltaRegistro && !avisarPendentes) {
         console.log(`[daily-push] usuário ${userId} — sem sinal — pulado`)
         pulados++
         continue
@@ -559,7 +574,10 @@ Deno.serve(async (_req: Request) => {
       let body: string
       let tipoLog: string
 
-      if (avisarPendentes) {
+      if (cobrar.length > 0) {
+        body    = textoDoAviso(cobrar, c => fmt(c).replace(/,00$/, ''))
+        tipoLog = 'cobrar'
+      } else if (avisarPendentes) {
         // O risco não é marcado como alertado: fica para um próximo dia
         body    = `${meusPendentes > 0 ? 'Você tem' : 'Vocês têm'} ${pendentes} gasto${pendentes > 1 ? 's' : ''} para confirmar 📝`
         tipoLog = 'pendentes'
@@ -578,7 +596,7 @@ Deno.serve(async (_req: Request) => {
       await enviarPush(
         userSubs.map(s => ({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth })),
         body,
-        avisarPendentes ? '/' : temRisco ? '/resumo' : '/?modal=novo-gasto',
+        cobrar.length > 0 || avisarPendentes ? '/' : temRisco ? '/resumo' : '/?modal=novo-gasto',
         supabase,
       )
 
@@ -586,12 +604,23 @@ Deno.serve(async (_req: Request) => {
       for (const sub of userSubs) {
         await supabase
           .from('push_subscriptions')
-          .update({ notificado_em: hojeStr, ultimo_lembrete: body })
+          // O de cobrança não é guardado: o último lembrete vai para o prompt da IA
+          .update(cobrar.length > 0 ? { notificado_em: hojeStr } : { notificado_em: hojeStr, ultimo_lembrete: body })
           .eq('id', sub.id)
       }
 
+      for (const r of cobrar) {
+        const { error } = await supabase
+          .from('rachas')
+          .update({ lembretes: r.lembretes + 1 })
+          .eq('id', r.racha_id)
+          .eq('casal_id', casal.id)
+          .eq('dono_id', userId)
+        if (error) console.error('[daily-push] lembretes:', error.code)
+      }
+
       // Registra alerta de risco no dedup
-      if (!avisarPendentes && temRisco && riscoCategoria) {
+      if (cobrar.length === 0 && !avisarPendentes && temRisco && riscoCategoria) {
         try {
           await supabase
             .from('category_alerts_sent')

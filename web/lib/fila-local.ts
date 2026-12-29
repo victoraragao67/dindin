@@ -5,6 +5,7 @@ import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
 import { faltaSubir, LISTA_VAZIA, type ListaGuardada } from './mercado/lista'
 import type { Correcao, ItemNota } from './notinha'
+import type { PlanoRacha, Racha } from './racha/dividir'
 
 /**
  * Fila do aparelho: o gasto é guardado aqui primeiro e sobe por trás.
@@ -20,6 +21,15 @@ export type Ajuste = {
   pagador_id?: string
   /** Gasto só de uma pessoa (id), ou null para 50/50 */
   deQuem?: string | null
+}
+
+export type RachaItem = {
+  /** "racha com 3 amigos", escrito depois do gasto */
+  texto?: string
+  /** O que a pessoa confirmou, enquanto não é rachado */
+  plano?: PlanoRacha
+  feito?: Racha
+  erro?: string
 }
 
 export type ItemFila = {
@@ -61,12 +71,14 @@ export type ItemFila = {
    */
   compra: { notinha: true } | { notinha: false; chaves: string[] } | null
   /** O que a pessoa tocou. Vale sobre qualquer sugestão que chegar depois. */
-  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput; corrigiu?: boolean; mesmoAssim?: boolean }
+  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput; corrigiu?: boolean; mesmoAssim?: boolean; racha?: boolean }
     | { tipo: 'descartar' } | { tipo: 'juntar'; alvo: string } | { tipo: 'desfazer' } | null
   /** O servidor achou uma compra igual do casal: espera "É a mesma" ou "São duas" */
   parecida: Repetida | null
   /** Categoria que esta correção ensinou */
   aprendido: Aprendido | null
+  /** null = o texto decide se a conta do racha aparece; false = não rachar */
+  racha: RachaItem | false | null
   feito: Desfecho | null
   erro: string | null
 }
@@ -80,7 +92,7 @@ export function novoItem(
     tipo: 'texto', loja: null, itens: [],
     tentado: false, enviado: false, refinado: false,
     sugestao: null, ajuste: {}, versao: 0, versaoServidor: 0,
-    compra: null, decisao: null, parecida: null, aprendido: null, feito: null, erro: null,
+    compra: null, decisao: null, parecida: null, aprendido: null, racha: null, feito: null, erro: null,
     ...extra,
   }
 }
@@ -275,7 +287,7 @@ type Confirmar = Extract<ItemFila['decisao'], { tipo: 'confirmar' }>
 export type ApiFila = {
   guardar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho; sugestao: Interpretacao }>>
   ajustar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho }>>
-  confirmar(i: ItemFila, d: Confirmar): Promise<Resposta<{ status: Desfecho; aprendido?: Aprendido } | { status: 'parecida'; com: Repetida['com'] }>>
+  confirmar(i: ItemFila, d: Confirmar): Promise<Resposta<{ status: Desfecho; aprendido?: Aprendido; racha?: { data?: Racha | null; error?: string } } | { status: 'parecida'; com: Repetida['com'] }>>
   juntar(i: ItemFila, alvo: string): Promise<Resposta<{ status: Desfecho }>>
   descartar(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
   desfazer(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
@@ -297,6 +309,11 @@ export async function subirFila(
     const ler = async () => (await fila.listar(usuario)).find(i => i.id === id)
     let item = await ler()
     if (!item) continue
+    // Rachar precisa de internet: o gasto espera na fila, e o racha, por outro toque
+    const parar = async <F>(falha: F): Promise<F> => {
+      if (item?.decisao?.tipo === 'confirmar' && item.decisao.racha) await fila.alterar(id, { decisao: { ...item.decisao, racha: false } })
+      return falha
+    }
 
     if (!item.enviado) {
       if (item.decisao?.tipo === 'descartar' && !item.tentado) {
@@ -306,7 +323,7 @@ export async function subirFila(
       await fila.alterar(id, { tentado: true })
       const r = await api.guardar(item)
       if ('falha' in r) {
-        if (r.falha !== 'recusado') return r.falha
+        if (r.falha !== 'recusado') return parar(r.falha)
         await fila.alterar(id, { erro: r.erro })
         continue
       }
@@ -320,7 +337,7 @@ export async function subirFila(
       const { versao } = item
       const r = await api.ajustar(item)
       if ('falha' in r) {
-        if (r.falha !== 'recusado') return r.falha
+        if (r.falha !== 'recusado') return parar(r.falha)
         await fila.alterar(id, { decisao: null, erro: r.erro })
         continue
       }
@@ -340,10 +357,15 @@ export async function subirFila(
         const { gasto, corrigiu = false } = decisao
         await fila.alterar(id, { decisao: null, erro: null, parecida: { com: r.ok.com, gasto, corrigiu } })
       } else if (r.ok.status !== 'parecida') {
-        await fila.alterar(id, { feito: r.ok.status, erro: null, aprendido: ('aprendido' in r.ok && r.ok.aprendido) || null })
+        await fila.alterar(id, { feito: r.ok.status, erro: null, aprendido: ('aprendido' in r.ok && r.ok.aprendido) || null,
+          // Registrou, mas pode não ter rachado: o cartão oferece tentar de novo
+          ...(tipo === 'confirmar' && decisao.racha && item.racha && {
+            racha: 'racha' in r.ok && r.ok.racha?.data ? { feito: r.ok.racha.data } : { ...item.racha, erro: ('racha' in r.ok && r.ok.racha?.error) || '' },
+          }),
+        })
       }
     }
-    else if (r.falha !== 'recusado') return r.falha
+    else if (r.falha !== 'recusado') return parar(r.falha)
     // Não desfez: o gasto continua registrado
     else if (tipo === 'desfazer') await fila.alterar(id, { decisao: null, feito: 'confirmada', erro: r.erro })
     // Recusado: volta a perguntar, com o motivo à vista
@@ -422,7 +444,7 @@ export const apiFila: ApiFila = {
   }),
   confirmar:   (i, d) => chamar(URL_FILA, {
     acao: 'confirmar', usuario: i.usuario, id: i.id, escopo: i.escopo, gasto: d.gasto,
-    corrigiu: !!d.corrigiu, mesmo_assim: !!d.mesmoAssim,
+    corrigiu: !!d.corrigiu, mesmo_assim: !!d.mesmoAssim, racha: d.racha && i.racha ? i.racha.plano : undefined,
   }),
   juntar:      (i, alvo) => chamar(URL_FILA, { acao: 'juntar', usuario: i.usuario, id: i.id, alvo }),
   descartar:   i => chamar(URL_FILA, { acao: 'descartar', usuario: i.usuario, id: i.id }),

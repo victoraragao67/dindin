@@ -2,7 +2,8 @@ import type { NovoGastoInput } from '@/app/(app)/actions'
 import { categoriaAprendida, veioDoPessoal } from './captura/aprender'
 import { sinalDeEscopo, temAssunto, type Escopo } from './captura/escopo'
 import { porRegra, type Interpretacao, type Pessoa } from './captura/regra'
-import { numerosDoTexto, parcelasDoTexto } from './captura/texto'
+import { normalizar, numerosDoTexto, parcelasDoTexto } from './captura/texto'
+import { mencionaRacha } from './racha/mencao'
 import type { DadosCasca } from './casca'
 import type { Ajuste, ItemFila } from './fila-local'
 
@@ -41,6 +42,8 @@ export type Cartao = {
   deQuem: Pessoa | null
   /** Pronto para registrar com um toque; null = passa pelo formulário */
   gasto: NovoGastoInput | null
+  /** A conta do racha: aberta no cartão, ou só o botão; null = não dá para rachar */
+  racha: 'aberto' | 'oferecer' | null
 }
 
 export function lerCartao(item: ItemFila, dados: DadosCasca | null): Cartao {
@@ -56,7 +59,12 @@ export function lerCartao(item: ItemFila, dados: DadosCasca | null): Cartao {
 
   // Parcelado e valor alto passam pelo formulário, como na fila do Painel
   const direto = valor !== null && valor < VALOR_ALTO && parcelas === 1 && categoria && (pagador || item.escopo === 'pessoal')
+  // Só registrado, ou pronto para registrar com um toque
+  const rachavel = dados?.aReceber && valor !== null && parcelas === 1 && !item.parecida
+    && (item.feito ? item.feito === 'confirmada' : direto && !item.decisao)
   return {
+    racha: !rachavel ? null
+      : item.racha || (item.racha === null && mencionaRacha(normalizar(item.texto), dados.parceiro?.apelido)) ? 'aberto' : 'oferecer',
     lido, valor, parcelas, categoria, pagador, deQuem,
     gasto: !direto ? null : {
       valor_total_centavos: valor,
