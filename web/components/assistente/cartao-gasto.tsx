@@ -23,14 +23,17 @@ type Props = {
   onDesfazer: () => void
   onTentar: () => void
   onVerNotinha: () => void
+  /** Compra parecida ou categoria aprendida */
+  children?: React.ReactNode
 }
 
 export function CartaoGasto({
-  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha,
+  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha, children,
 }: Props) {
   const fim = item.feito === 'descartada' || item.decisao?.tipo === 'descartar' ? 'Descartado. Nada foi registrado.'
     : item.feito === 'desfeita' ? 'Desfeito. Nada ficou registrado.'
     : null
+  if (fim && item.parecida && children) return <>{children}</>
   if (fim) return <p role="status" className="text-base" style={{ color: 'var(--muted)' }}>{fim}</p>
 
   const { lido, valor, parcelas, categoria, pagador, deQuem, gasto } = lerCartao(item, dados)
@@ -118,7 +121,7 @@ export function CartaoGasto({
           </p>
           <BotaoTexto onClick={onDesfazer}>Desfazer</BotaoTexto>
         </div>
-      ) : (
+      ) : item.parecida && children ? null : (
         <>
           {aberto && (
             <div className="flex gap-2">
@@ -147,6 +150,7 @@ export function CartaoGasto({
           )}
         </>
       )}
+      {children}
     </section>
   )
 }

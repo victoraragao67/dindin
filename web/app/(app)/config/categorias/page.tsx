@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { BottomNav } from '@/components/bottom-nav'
+import { AprendizadosLista } from '@/components/aprendizados-lista'
 import { CategoriasCasalClient } from './categorias-casal-client'
 
 export const metadata = { title: 'Categorias · Nosso DinDin' }
@@ -24,6 +25,14 @@ export default async function CategoriasPage() {
     .order('ordem', { ascending: true })
 
   const categorias = (data as CatRow[] | null) ?? []
+
+  // A RLS devolve os do casal e os só desta pessoa; os do outro, nunca
+  const { data: aprendidos } = await supabase
+    .from('aprendizados').select('id, termo, categoria_id, user_id').order('termo').limit(300)
+  const aprendi = (aprendidos ?? []).flatMap(a => {
+    const cat = categorias.find(c => c.id === a.categoria_id)
+    return cat ? [{ id: a.id as string, termo: a.termo as string, categoria: cat.nome, pessoal: a.user_id !== null }] : []
+  })
 
   return (
     <>
@@ -58,6 +67,7 @@ export default async function CategoriasPage() {
           </p>
 
           <CategoriasCasalClient categorias={categorias} />
+          <AprendizadosLista linhas={aprendi} />
         </div>
       </div>
 

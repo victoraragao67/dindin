@@ -48,6 +48,7 @@ export async function deletarCasal(casalId: string) {
   await supabase.from('transfers').delete().eq('casal_id', casalId)
   await supabase.from('recurring_templates').delete().eq('casal_id', casalId)
   await supabase.from('spending_goals').delete().eq('casal_id', casalId)
+  await supabase.from('aprendizados').delete().eq('casal_id', casalId)
   await supabase.from('categories').delete().eq('casal_id', casalId)
   await supabase.from('casal_convites').delete().eq('casal_id', casalId)
 

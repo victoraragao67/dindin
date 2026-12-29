@@ -1,3 +1,5 @@
+import { categoriaAprendida, type Aprendizado } from './aprender'
+import type { Escopo } from './escopo'
 import {
   categoriaPorRegra,
   dataPorRegra,
@@ -24,6 +26,10 @@ export type ContextoCaptura = {
   /** Quem fala */
   eu: Pessoa
   parceiro: Pessoa | null
+  /** De quem é o gasto, quando já se sabe. Ausente = casal */
+  escopo?: Escopo
+  /** Correções de categoria desta pessoa e do casal */
+  aprendizados?: Aprendizado[]
 }
 
 export type Interpretacao = {
@@ -37,7 +43,7 @@ export type Interpretacao = {
 
 export function porRegra(ctx: ContextoCaptura): Interpretacao {
   const valor     = valorPorRegra(ctx.texto, ctx.categorias)
-  const categoria = categoriaPorRegra(ctx.texto, ctx.categorias, valor)
+  const categoria = categoriaAprendida(ctx) ?? categoriaPorRegra(ctx.texto, ctx.categorias, valor)
   const entendeu  = valor !== null || categoria !== null
   return {
     valor_centavos:   valor,

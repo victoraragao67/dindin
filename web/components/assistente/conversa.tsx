@@ -5,8 +5,9 @@ import { flushSync } from 'react-dom'
 import Link from 'next/link'
 import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
+import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
-import { enviarArquivo, podeGravar, reduzirFoto, type EnvioLocal } from '@/lib/arquivo-local'
+import type { EnvioLocal } from '@/lib/arquivo-local'
 import { separarGastos, sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { assumirCampo } from '@/lib/campo'
 import { camposPendentes } from '@/lib/captura/regra'
@@ -22,10 +23,10 @@ import { paraCampo, textoDaNotinha, type Correcao } from '@/lib/notinha'
 import { criarSincronizador } from '@/lib/sincronizador'
 import { CartaoGasto } from './cartao-gasto'
 import { Compositor } from './compositor'
-import { EnvioArquivo } from './envio-arquivo'
 import { FaixaAgentes } from './faixa-agentes'
 import { FalaCartao, type Fala } from './fala'
 import { IconeExemplo, IconePainel } from './icones'
+import type { AvisosGasto as TelaAvisos } from './avisos-gasto'
 import type { Notinha as TelaNotinha } from './notinha'
 import type { Ouvindo as TelaOuvindo } from './ouvindo'
 
@@ -34,7 +35,12 @@ type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; 
 
 /** Fora do peso da abertura; a página inicial cita os arquivos pelo nome */
 const carregarNotinha = () => import(/* webpackChunkName: "notinha" */ './notinha')
+const carregarAvisos = () => import(/* webpackChunkName: "avisos" */ './avisos-gasto')
+/** Reduzir, enviar e mostrar o arquivo: já baixado quando a pessoa tocar */
+const carregarEnvio = () => import(/* webpackChunkName: "envio" */ './envio-arquivo')
 const carregarOuvindo = () => import(/* webpackChunkName: "ouvindo" */ './ouvindo')
+
+const podeGravar = () => typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
 
 const AVISO_LISTA_MS = 5000
 const TENTAR_DE_NOVO_MS = 30_000
@@ -58,6 +64,7 @@ export function Conversa() {
   const [escopo, setEscopo]   = useState<Escopo>('casal')
   const [formulario, setFormulario] = useState<Formulario | null>(null)
   const [envios, setEnvios] = useState<EnvioLocal[]>([])
+  const [envio, setEnvio] = useState<Awaited<ReturnType<typeof carregarEnvio>> | null>(null)
   const [grava, setGrava]   = useState(false)
   const [ouvindo, setOuvindo] = useState<{ Tela: typeof TelaOuvindo } | null>(null)
   const [notinha, setNotinha] = useState<{ id: string; Tela: typeof TelaNotinha } | null>(null)
@@ -65,6 +72,7 @@ export function Conversa() {
   const [mercado, setMercado] = useState<ModuloMercado | null>(null)
   const [contas, setContas] = useState<ModuloContas | null>(null)
   const [perguntas, setPerguntas] = useState<ModuloPerguntas | null>(null)
+  const [avisos, setAvisos] = useState<{ Tela: typeof TelaAvisos } | null>(null)
   /** Conta nova sendo conferida: o texto que a pessoa escreveu */
   const [rascunho, setRascunho] = useState<string | null>(null)
   const [falas, setFalas] = useState<Fala[]>([])
@@ -237,6 +245,9 @@ export function Conversa() {
   const temContas = !!dados?.contas?.length
   useEffect(() => { if (temContas) void carregarContas().then(setContas).catch(() => {}) }, [temContas])
 
+  const temAvisos = itens.some(i => i.parecida || i.aprendido)
+  useEffect(() => { if (temAvisos) void carregarAvisos().then(m => setAvisos({ Tela: m.AvisosGasto })).catch(() => {}) }, [temAvisos])
+
   // "Na lista: Café" cobriria "Terminei a compra": some sozinho. Pergunta com botões fica.
   const avisoDaLista = falas.find(f => f.agente === 'mercado' && f.tipo === 'lista')
   useEffect(() => {
@@ -265,6 +276,7 @@ export function Conversa() {
 
   useEffect(() => {
     setPronto(true)
+    void carregarEnvio().then(setEnvio).catch(() => {})
     if (podeGravar()) {
       setGrava(true)
       // Já baixado quando a pessoa tocar
@@ -367,7 +379,9 @@ export function Conversa() {
     setEnvios(l => (l.some(x => x.id === e.id) ? l : [...l, e]))
     mudar({ enviando: true, erro: null })
 
-    const r = await enviarArquivo(e, usuario)
+    const modulo = await carregarEnvio().catch(() => null)
+    if (modulo) setEnvio(modulo)
+    const r = modulo ? await modulo.enviarArquivo(e, usuario) : { falha: 'rede' as const }
     if ('falha' in r) {
       if (r.falha === 'sessao') return window.location.replace('/login')
       if (r.falha === 'outra-conta') return window.location.reload()
@@ -412,7 +426,7 @@ export function Conversa() {
 
   async function fotografar(foto: File, compra = false) {
     try {
-      const envio = novoEnvio('foto', await reduzirFoto(foto), 0, compra)
+      const envio = novoEnvio('foto', await (await carregarEnvio()).reduzirFoto(foto), 0, compra)
       irParaConversa()
       await mandarArquivo(envio)
     } catch (err) {
@@ -570,7 +584,7 @@ export function Conversa() {
   async function decidir(item: ItemFila, mudanca: Partial<ItemFila>): Promise<boolean> {
     try {
       if (!itens.some(i => i.id === item.id)) await filaLocal.guardar(item)
-      await filaLocal.alterar(item.id, { erro: null, ...mudanca })
+      await filaLocal.alterar(item.id, { erro: null, parecida: null, ...mudanca })
       await mostrar()
       sincronizar(false)
       return true
@@ -608,6 +622,21 @@ export function Conversa() {
     }, item)
   }
 
+  /** O formulário confirma pela fila, como o "Certo": a mesma pergunta e o mesmo aprendizado. */
+  async function confirmarEditado(item: ItemFila, gasto: NovoGastoInput) {
+    const { eu, parceiro } = dados!
+    const pagador = parceiro?.apelido === gasto.pagador_apelido ? parceiro : eu
+    const outro = pagador === eu ? parceiro : eu
+    await decidir(item, {
+      sugestao: {
+        ...lerCartao(item, dados).lido, valor_centavos: gasto.valor_total_centavos, categoria_id: gasto.categoria_id,
+        pagador_id: pagador.id, data_compra: gasto.data_compra!, descricao: gasto.descricao ?? null,
+      },
+      ajuste: { parcelas: gasto.parcelas, deQuem: gasto.divisao === 'so_pagador' ? pagador.id : gasto.divisao === 'so_outro' ? outro?.id : null },
+      decisao: { tipo: 'confirmar', gasto, corrigiu: gasto.categoria_id !== lerCartao(item, dados).categoria?.id },
+    })
+  }
+
   const cartao = (item: ItemFila) => (
     <CartaoGasto
       item={item}
@@ -623,7 +652,15 @@ export function Conversa() {
       onVerNotinha={() => void carregarNotinha()
         .then(m => setNotinha({ id: item.id, Tela: m.Notinha }))
         .catch(() => setAviso('Não consegui abrir a notinha. Tente de novo com internet.'))}
-    />
+    >
+      {avisos && (item.parecida || item.aprendido) && (
+        <avisos.Tela
+          item={item}
+          onDecidir={m => void decidir(item, m)}
+          onEsqueceu={() => void decidir(item, { aprendido: null }).then(() => sincronizar(true))}
+        />
+      )}
+    </CartaoGasto>
   )
 
   const parceiro = dados?.parceiro?.apelido
@@ -653,8 +690,8 @@ export function Conversa() {
       )}
     </FalaCartao>
   )
-  const envioNaTela = (e: EnvioLocal) => (
-    <EnvioArquivo
+  const envioNaTela = (e: EnvioLocal) => envio && (
+    <envio.EnvioArquivo
       key={e.id}
       envio={e}
       onTentar={() => void mandarArquivo(e)}
@@ -787,7 +824,8 @@ export function Conversa() {
         onEnviar={enviar}
         onFalar={dados && grava ? () => {
           setAviso('')
-          carregarOuvindo().then(m => setOuvindo({ Tela: m.Ouvindo })).catch(() => semMicrofone('Não consegui abrir o gravador. Pode digitar aqui.'))
+          // Sem o que envia, o áudio gravado se perderia
+          Promise.all([carregarOuvindo(), carregarEnvio()]).then(([m]) => setOuvindo({ Tela: m.Ouvindo })).catch(() => semMicrofone('Não consegui abrir o gravador. Pode digitar aqui.'))
         } : undefined}
         onFoto={dados ? foto => void fotografar(foto, naLista && escopo === 'casal') : undefined}
       />
@@ -831,12 +869,8 @@ export function Conversa() {
           apelidos={[dados.eu.apelido, dados.parceiro?.apelido ?? dados.eu.apelido]}
           categorias={dados.categorias}
           captura={formulario?.captura}
-          onSuccess={() => {
-            const item = formulario?.item
-            setFormulario(null)
-            if (item) void decidir(item, { feito: 'confirmada' })
-            sincronizar(true)
-          }}
+          onCaptura={async gasto => { if (formulario?.item) await confirmarEditado(formulario.item, gasto); return null }}
+          onSuccess={() => { setFormulario(null); sincronizar(true) }}
         />
       )}
     </div>

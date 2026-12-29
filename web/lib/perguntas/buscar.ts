@@ -42,7 +42,8 @@ export async function buscarSaldo(db: Db): Promise<Extract<RespostaPergunta, { t
   }
 }
 
-const COLUNAS_NOTA = 'id, data_compra, captura_itens(nome_padrao, grupo, quantidade, unidade, valor_centavos)'
+/** Só capturas com itens: os de uma foto podem ter sido juntados a um gasto digitado */
+const COLUNAS_NOTA = 'id, data_compra, captura_itens!inner(nome_padrao, grupo, quantidade, unidade, valor_centavos)'
 type Nota = {
   id: string
   data_compra: string
@@ -59,7 +60,7 @@ async function itensDoMes({ db, casalId, hoje }: Quem, mes: string): Promise<Res
   const notas = (dadosDe(await db.from('capturas')
     // Só do casal: uma compra pessoal não entra no que "vocês" compraram
     .select(`${COLUNAS_NOTA}, expenses(cancelado, categoria_id)`)
-    .eq('casal_id', casalId).eq('escopo', 'casal').eq('status', 'confirmada').eq('tipo', 'foto')
+    .eq('casal_id', casalId).eq('escopo', 'casal').eq('status', 'confirmada')
     .gte('data_compra', anterior).lt('data_compra', somarMeses(mes, 1))) as unknown as Nota[]).filter(vale)
 
   const deste = notas.filter(n => n.data_compra >= mes)
@@ -168,7 +169,7 @@ export async function variacoes({ db, casalId }: Quem, capturaId: string): Promi
   const gasto = nota.escopo === 'casal' ? 'expenses(cancelado, categoria_id)' : 'gastos_pessoais(cancelado)'
   // As pessoais do outro a RLS já não entrega
   const antes = dadosDe(await db.from('capturas').select(`${COLUNAS_NOTA}, ${gasto}`)
-    .eq('casal_id', casalId).eq('escopo', nota.escopo).eq('status', 'confirmada').eq('tipo', 'foto')
+    .eq('casal_id', casalId).eq('escopo', nota.escopo).eq('status', 'confirmada')
     .neq('id', capturaId).lte('data_compra', nota.data_compra)
     .order('data_compra', { ascending: false }).order('created_at', { ascending: false }).limit(NOTAS_ANTERIORES)) as unknown as Nota[]
   return compararPrecos(itensDe(nota), antes.filter(vale).map(itensDe))

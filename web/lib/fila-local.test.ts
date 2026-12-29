@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   itemDoServidor, naoEnviado, novoItem, refinarFila, resolvidosFora, subirFila,
-  type ApiFila, type Armazem, type ItemFila,
+  compraAberta, type ApiFila, type Armazem, type ItemFila,
 } from './fila-local'
 import type { Interpretacao } from './captura/regra'
 
@@ -39,6 +39,7 @@ function servidor() {
       if (linhas.get(i.id) === 'pendente') { linhas.set(i.id, 'confirmada'); gastos++ }
       return { ok: { status: linhas.get(i.id) as 'confirmada' } }
     }),
+    juntar: vi.fn(async i => { linhas.set(i.id, 'descartada'); return { ok: { status: 'descartada' as const } } }),
     descartar: vi.fn(async i => { linhas.set(i.id, 'descartada'); return { ok: { status: 'descartada' as const } } }),
     ajustar: vi.fn(async () => ({ ok: { status: 'pendente' as const } })),
     desfazer: vi.fn(async () => ({ ok: { status: 'desfeita' as const } })),
@@ -92,7 +93,7 @@ describe('subirFila', () => {
       return s.api.guardar(i)
     }
     await subirFila(fila, { ...s.api, guardar }, ANA)
-    expect(s.api.confirmar).toHaveBeenCalledWith(expect.anything(), gasto)
+    expect(s.api.confirmar).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ gasto }))
     expect(fila.ver('a')?.feito).toBe('confirmada')
   })
 
@@ -242,5 +243,57 @@ describe('escopo e ajustes', () => {
     const i = itemDoServidor({ id: 'x', texto: 'pão', escopo: 'casal', autor: BETO, em: '2026-12-29T12:00:00Z', sugestao: lido }, ANA)
     expect(i).toMatchObject({ usuario: ANA, autor: BETO, enviado: true, refinado: true, mensagem: 'pão' })
     expect(naoEnviado(i)).toBe(false)
+  })
+})
+
+describe('compra parecida', () => {
+  const com = { autor: 'Beto', eu: false, valor_centavos: 8000, categoria: 'Mercado', data_compra: '2026-12-29', alvo: 'x' }
+  const pergunta = async () => ({ ok: { status: 'parecida' as const, com } })
+  const confirmar = { tipo: 'confirmar' as const, gasto, corrigiu: true }
+
+  it('para na pergunta, não insiste sozinha e guarda o que ia registrar', async () => {
+    const s = servidor()
+    const fila = memoria(item('a', { decisao: confirmar }))
+    const perguntar = vi.fn(pergunta)
+    expect(await subirFila(fila, { ...s.api, confirmar: perguntar }, ANA)).toBe('ok')
+    await subirFila(fila, { ...s.api, confirmar: perguntar }, ANA)
+    expect(perguntar).toHaveBeenCalledTimes(1)
+    expect(fila.ver('a')).toMatchObject({ decisao: null, feito: null, parecida: { com, gasto, corrigiu: true } })
+    expect(naoEnviado(fila.ver('a')!)).toBe(false)
+  })
+
+  it('"São duas" registra uma vez', async () => {
+    const s = servidor()
+    const fila = memoria(item('a', { enviado: true, decisao: { ...confirmar, mesmoAssim: true } }))
+    s.linhas.set('a', 'pendente')
+    await subirFila(fila, s.api, ANA)
+    expect(s.api.confirmar).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ mesmoAssim: true }))
+    expect(fila.ver('a')?.feito).toBe('confirmada')
+    expect(s.gastos()).toBe(1)
+  })
+
+  it('juntar leva os itens ao outro gasto; recusado, volta ao começo', async () => {
+    const s = servidor()
+    const parecida = { com, gasto, corrigiu: false }
+    const fila = memoria(item('a', { enviado: true, parecida, decisao: { tipo: 'juntar', alvo: 'x' } }))
+    await subirFila(fila, { ...s.api, juntar: async () => ({ falha: 'recusado', erro: 'O outro gasto mudou.' }) }, ANA)
+    expect(fila.ver('a')).toMatchObject({ decisao: null, parecida: null, feito: null, erro: 'O outro gasto mudou.' })
+    await fila.alterar('a', { parecida, decisao: { tipo: 'juntar', alvo: 'x' } })
+    await subirFila(fila, s.api, ANA)
+    expect(s.api.juntar).toHaveBeenCalledWith(expect.anything(), 'x')
+    expect(fila.ver('a')?.feito).toBe('descartada')
+  })
+
+  it('"É a mesma" ainda fecha a lista de compras; descartar por outro motivo, não', () => {
+    const compra = { notinha: true as const }
+    expect(compraAberta(item('a', { compra, feito: 'descartada', parecida: { com, gasto, corrigiu: false } }))).toBe(true)
+    expect(compraAberta(item('a', { compra, feito: 'descartada' }))).toBe(false)
+  })
+
+  it('guarda o que aprendeu para o cartão avisar', async () => {
+    const aprendido = { termo: 'cobasi', categoria: 'Pet', pessoal: false, anterior: null }
+    const fila = memoria(item('a', { enviado: true, decisao: confirmar }))
+    await subirFila(fila, { ...servidor().api, confirmar: async () => ({ ok: { status: 'confirmada', aprendido } }) }, ANA)
+    expect(fila.ver('a')).toMatchObject({ feito: 'confirmada', aprendido })
   })
 })

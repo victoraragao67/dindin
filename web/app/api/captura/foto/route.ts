@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   const envio = await receberArquivo(request, 'foto')
   if (envio instanceof Response) return envio
 
-  const lida = await lerNotinha(envio.ctx, envio.arquivo)
+  const lida = await lerNotinha({ ...envio.ctx, escopo: envio.escopo }, envio.arquivo)
   if ('falha' in lida) return recusar(lida.falha === 'limite' ? 429 : 502, FALHAS[lida.falha], lida.falha !== 'ilegivel')
 
   // captura_itens não tem policy de escrita: a sessão confere a captura, o service_role grava

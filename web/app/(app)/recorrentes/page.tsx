@@ -54,6 +54,10 @@ export default async function RecorrentesPage() {
 
   const categorias = (categoriasData ?? []) as { id: number; nome: string; emoji: string; ordem: number }[]
 
+  // Lida à parte: a coluna é da migração 055, e a lista não pode sumir sem ela
+  const { data: marcadas } = await supabase.from('recurring_templates').select('id').eq('assinatura', true)
+  const assinaturas = new Set((marcadas ?? []).map(m => m.id as string))
+
   const { data: templates } = await supabase
     .from('recurring_templates')
     .select(`
@@ -104,6 +108,7 @@ export default async function RecorrentesPage() {
       split_pagador_pct: t.split_pagador_pct,
       dia_do_mes: t.dia_do_mes,
       modo: t.modo,
+      assinatura: assinaturas.has(t.id),
       ativo: t.ativo,
     }
   })

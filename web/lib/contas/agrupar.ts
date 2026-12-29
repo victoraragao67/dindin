@@ -1,4 +1,5 @@
 import { formatCurrency } from '../money'
+import type { Assinatura } from './assinaturas'
 
 /** Contas recorrentes: ordem, textos e totais. Sem I/O. */
 
@@ -73,7 +74,7 @@ export type Proxima = Omit<Modelo, 'perguntar_desde'> & {
   /** "Pergunte amanhã" já respondido */
   adiadaPara: string | null
 }
-export type MesContas = { proximas: Proxima[]; registrado: number; aVencer: number }
+export type MesContas = { proximas: Proxima[]; registrado: number; aVencer: number; assinaturas?: Assinatura[] }
 
 /** O que ainda vem neste mês. As que esperam resposta ficam fora: têm lugar próprio na tela. */
 export function montarMes({ hoje, modelos, registradas, excecoes }: {

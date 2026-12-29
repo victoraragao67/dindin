@@ -59,3 +59,19 @@ it('só promete "não vê" para quem não alcança o banco', () => {
   expect(textoPrivacidade({ ...dados, parceiroAdmin: true })).toBe('Não aparece para Beto no app')
   expect(textoPrivacidade({ parceiro: null, parceiroAdmin: true })).toBe('Só você vê no app')
 })
+
+describe('aprendizado no cartão', () => {
+  const categorias = [...dados.categorias, { id: 8, nome: 'Pet', aliases: [], emoji: '🐶', ordem: 2 }]
+  const com = (pessoal: boolean) => ({ ...dados, categorias, aprendizados: [{ termo: 'cobasi', categoria_id: 8, pessoal }] })
+  const cat = (escopo: 'casal' | 'pessoal', pessoal: boolean, extra: Partial<ItemFila> = {}) =>
+    lerCartao(novoItem('a', '90 na Cobasi', '2026-12-29', 'ana', 1, { escopo, ...extra }), com(pessoal)).categoria?.nome ?? null
+  const sugestao = { valor_centavos: 9000, categoria_id: 8, pagador_id: 'ana', data_compra: '2026-12-29', descricao: null, interpretado_por: 'regra' as const }
+
+  it('vale sem internet', () => expect(cat('casal', false)).toBe('Pet'))
+  it('o pessoal só vale em gasto pessoal, e sai ao trocar para do casal', () => {
+    expect(cat('pessoal', true)).toBe('Pet')
+    expect(cat('casal', true)).toBeNull()
+    expect(cat('casal', true, { sugestao })).toBeNull()
+    expect(cat('casal', false, { sugestao })).toBe('Pet')
+  })
+})

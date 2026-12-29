@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { formatCurrency } from '@/lib/money'
-import { semContas } from '@/lib/contas/pendentes'
+import { semTabela } from '@/lib/contas/pendentes'
 import { calcularSaldo } from '@/lib/saldo'
 import { HomeBalanceCard, HomeBalanceCardSkeleton } from '@/components/home-balance-card'
 import { HomeAcertoBanner } from '@/components/home-acerto-banner'
@@ -419,7 +419,7 @@ export default async function HomePage() {
       .order('created_at', { ascending: false }),
     supabase.from('v_contas_pendentes').select('valor_sugerido_centavos'),
   ])
-  if (contasRes.error && !semContas(contasRes.error)) console.error('[home] contas:', contasRes.error.message)
+  if (contasRes.error && !semTabela(contasRes.error)) console.error('[home] contas:', contasRes.error.message)
   const esperando = (contasRes.data ?? []) as { valor_sugerido_centavos: number }[]
   const contas = { n: esperando.length, total: esperando.reduce((s, c) => s + c.valor_sugerido_centavos, 0) }
   const currentApelido = casal.meuApelido ?? ''
