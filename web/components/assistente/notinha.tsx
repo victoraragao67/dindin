@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { NovoGastoInput } from '@/app/(app)/actions'
-import { lerCartao, textoPrivacidade } from '@/lib/cartao'
+import { lerCartao, textoPrivacidade, type Campo } from '@/lib/cartao'
 import type { DadosCasca } from '@/lib/casca'
 import { formatDate, todayBRTStr } from '@/lib/date'
-import type { ItemFila } from '@/lib/fila-local'
+import type { Ajuste, ItemFila } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
 import {
   centavosDe, conferirSoma, GRUPOS, MAX_ITENS, paraCampo, porGrupo, quantidadeDe, textoQuantidade, UNIDADES, type Correcao,
@@ -13,19 +13,21 @@ import {
 import { chamar } from '@/lib/fila-local'
 import { normalizar } from '@/lib/captura/texto'
 import type { Variacao } from '@/lib/perguntas/tipos'
+import { Controle } from './controles'
 import { IconeVoltar } from './icones'
+import { BotaoCerto, maiuscula, Tocavel, useCampo } from './tocavel'
 
 type Props = {
   item: ItemFila
   dados: DadosCasca | null
   onFechar: () => void
   onConfirmar: (gasto: NovoGastoInput) => void
-  onCompletar: () => void
+  onAjustar: (ajuste: Ajuste) => void
   /** Devolve o motivo se não deu certo */
   onCorrigir: (c: Correcao) => Promise<string | null>
 }
 
-export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCorrigir }: Props) {
+export function Notinha({ item, dados, onFechar, onConfirmar, onAjustar, onCorrigir }: Props) {
   const caixa = useRef<HTMLDialogElement>(null)
   const [corrigindo, setCorrigindo] = useState(false)
   useEffect(() => {
@@ -45,10 +47,13 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
     return () => { vivo = false }
   }, [item.enviado, item.id, item.itens, usuario])
 
-  const { lido, valor, categoria, pagador, deQuem, gasto } = lerCartao(item, dados)
+  const { lido, faltam, valor, categoria, pagador, deQuem, gasto, conferir } = lerCartao(item, dados)
+  const { caixa: conteudo, campo, tocado, tocar, fechar } = useCampo(faltam)
   const { soma, confere } = conferirSoma(item.itens, valor)
   const n = item.itens.length
   const aberto = !item.feito && !item.decisao
+  const mudar = (c: Campo) => (aberto && dados && !faltam.includes(c) ? () => tocar(c) : undefined)
+  const dia = maiuscula(formatDate(new Date(`${lido.data_compra}T12:00:00-03:00`)))
 
   return (
     <dialog
@@ -58,7 +63,7 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
       className="m-0 h-[100dvh] max-h-none w-full max-w-none"
       style={{ background: 'var(--bg)', color: 'var(--ink)' }}
     >
-      <div className="flex h-full flex-col" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div ref={conteudo as React.RefObject<HTMLDivElement>} className="flex h-full flex-col" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
         <header className="flex shrink-0 items-center gap-2 pb-2 pl-3 pr-5 pt-4">
           <button
             type="button"
@@ -81,18 +86,32 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
         ) : (
           <>
             <div className="shrink-0 space-y-1.5 px-6 pb-5 pt-3">
-              <p className="text-5xl font-semibold leading-none tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
-                {valor === null ? 'Falta o valor' : formatCurrency(valor)}
-              </p>
+              <Tocavel
+                onClick={mudar('valor')} aberto={campo === 'valor'} rotulo={`${valor !== null && formatCurrency(valor)}. Corrigir o total`}
+                className="text-5xl font-semibold leading-none tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}
+              >{valor === null ? 'Falta o valor' : formatCurrency(valor)}</Tocavel>
+              <div className="flex flex-wrap gap-x-4 text-base">
+                <Tocavel onClick={mudar('categoria')} aberto={campo === 'categoria'} rotulo={`${categoria?.nome}. Corrigir a categoria`}>{categoria?.nome ?? 'Falta a categoria'}</Tocavel>
+                <Tocavel onClick={mudar('data')} aberto={campo === 'data'} rotulo={`${dia}. Corrigir a data`}>{faltam.includes('data') ? 'Falta a data' : dia}</Tocavel>
+              </div>
               <p className="text-base [overflow-wrap:anywhere]" style={{ color: 'var(--muted)' }}>
-                {[item.loja, categoria?.nome, formatDate(new Date(`${lido.data_compra}T12:00:00-03:00`))].filter(Boolean).join(', ')}.
-                {' '}{n === 1 ? '1 item' : `${n} itens`}{n > 0 && confere && ', soma conferida'}.
+                {item.loja && `${item.loja}. `}{n === 1 ? '1 item' : `${n} itens`}{n > 0 && confere && ', soma conferida'}.
               </p>
               <p className="text-sm" style={{ color: 'var(--muted)' }}>
                 {item.escopo === 'pessoal'
                   ? `Só meu. ${textoPrivacidade(dados)}.`
                   : `${pagador ? `${pagador.apelido} pagou, ` : ''}${deQuem ? `só ${deQuem.apelido}` : '50/50'}.`}
               </p>
+              {aberto && campo && dados && (
+                <div className="pt-2">
+                  <Controle
+                    key={campo}
+                    campo={campo} dados={dados} valor={valor} categoria={categoria?.id ?? null} data={lido.data_compra}
+                    onEscolher={ajuste => { fechar(); onAjustar(ajuste) }}
+                    onFechar={tocado ? fechar : undefined}
+                  />
+                </div>
+              )}
               {n > 0 && !confere && (
                 <p className="text-sm font-semibold" style={{ color: 'var(--erro)' }}>
                   Os itens somam {formatCurrency(soma)}. Confira os itens. Vale o total pago.
@@ -120,14 +139,18 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
                 </section>
               ))}
             </div>
+            {aberto && conferir && !campo && (
+              <p role="status" className="shrink-0 border-t px-5 pt-3 text-base font-semibold" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>{conferir}</p>
+            )}
             {aberto && (
               <Rodape>
-                <button
-                  type="button"
-                  onClick={() => { onFechar(); if (gasto) onConfirmar(gasto); else onCompletar() }}
-                  className="h-14 flex-1 rounded-2xl text-[17px] font-semibold text-white transition-opacity active:opacity-70"
-                  style={{ background: 'var(--acao)' }}
-                >{gasto ? 'Certo, registrar' : 'Completar'}</button>
+                {gasto && !campo && (
+                  <BotaoCerto
+                    onClick={() => { onFechar(); onConfirmar(gasto) }}
+                    className="h-14 flex-1 rounded-2xl text-[17px] font-semibold text-white transition-opacity active:opacity-70"
+                    style={{ background: 'var(--acao)' }}
+                  >Certo, registrar</BotaoCerto>
+                )}
                 <button
                   type="button"
                   onClick={() => setCorrigindo(true)}

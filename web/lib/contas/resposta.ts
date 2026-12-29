@@ -1,3 +1,4 @@
+import { emAlgarismos } from '../captura/extenso'
 import { categoriaPorRegra, normalizar, numerosDoTexto, parceiroPagou, type CategoriaCaptura } from '../captura/texto'
 import type { ContaPendente } from './agrupar'
 
@@ -35,7 +36,7 @@ const nomes = (c: ContaPendente) => palavras(c.descricao).filter(p => p.length >
  * Na aba Contas, só o valor já basta.
  */
 export function interpretarResposta(texto: string, contas: ContaPendente[], naAbaContas: boolean): RespostaConta | null {
-  const t = normalizar(texto).trim()
+  const t = emAlgarismos(normalizar(texto).trim())
   if (!contas.length || /\?\s*$/.test(t)) return null
   const valores = Array.from(new Set(numerosDoTexto(t).map(n => n.centavos)))
   if (valores.length > 1) return null
@@ -68,6 +69,13 @@ export function interpretarResposta(texto: string, contas: ContaPendente[], naAb
 /* ── Cadastro ───────────────────────────────────────────────── */
 
 export const DIA_MAX = 28
+
+/** "dia 5", "todo dia dez", "5": quando a conta nova pergunta o dia. 29 a 31 viram 28 */
+export function diaDito(texto: string): number | null {
+  const m = emAlgarismos(normalizar(texto)).trim().match(/^(?:(?:vence\s+)?(?:(?:no|todo)\s+)?dia\s+)?(\d{1,2})$/)
+  const d = Number(m?.[1] ?? 0)
+  return d >= 1 && d <= 31 ? Math.min(d, DIA_MAX) : null
+}
 
 export type RascunhoConta = {
   nome: string

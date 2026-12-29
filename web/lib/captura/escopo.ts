@@ -1,4 +1,5 @@
 import { mencionaRacha } from '../racha/mencao'
+import { DITO, emAlgarismos } from './extenso'
 import { categoriaPorRegra, normalizar, numerosDoTexto, valorPorRegra, type CategoriaCaptura } from './texto'
 
 /**
@@ -72,7 +73,7 @@ export const SEM_ASSUNTO = new Set((
 
 /** Sobrou alguma palavra que diga do que se trata? */
 export function temAssunto(texto: string): boolean {
-  return (normalizar(texto).match(/[a-z]+/g) ?? []).some(p => !SEM_ASSUNTO.has(p))
+  return (emAlgarismos(normalizar(texto)).match(/[a-z]+/g) ?? []).some(p => !SEM_ASSUNTO.has(p))
 }
 
 /**
@@ -96,7 +97,12 @@ const SEPARADOR = /[\n;]|,(?=\s)|\.(?=\s|$)|\s(?:e|mais)(?=\s)/gi
 const LIGACAO = '(?:n[oa]s?|d[eao]s?|em|com|pra|para|pro|foi|hoje|ontem|anteontem|so|ess[ea]|noss[oa])'
 
 function trechos(texto: string, categorias: CategoriaCaptura[]): Trecho[] {
-  const cortes = Array.from(texto.matchAll(SEPARADOR)).map(m => [m.index!, m.index! + m[0].length])
+  // "quarenta e cinco e noventa" é um número só: não se corta no "e"
+  const t = normalizar(texto)
+  // Sem acentos o tamanho pode mudar (emoji, letra composta): aí as posições não servem
+  const ditos = t.length === texto.length ? Array.from(t.matchAll(DITO)) : []
+  const cortes = Array.from(texto.matchAll(SEPARADOR))
+    .filter(m => !ditos.some(d => m.index! > d.index! && m.index! < d.index! + d[0].length)).map(m => [m.index!, m.index! + m[0].length])
   const lista: Trecho[] = []
   let de = 0
   for (const [ate, depois] of [...cortes, [texto.length, texto.length]]) {
@@ -179,7 +185,7 @@ export function separarGastos(
   const falaDeTodos = grupos.some((g, i) => {
     if (g.antes.some(pessoal)) return true
     if (g.depois.some(t => pessoal(t) && !APONTA_UM.test(normalizar(t.texto)))) return true
-    const t = normalizar(g.preco.texto)
+    const t = emAlgarismos(normalizar(g.preco.texto))
     const marcas = sinaisSoltos(t, parceiro)
     if (i === 0 && marcas.some(m => m.inicio < t.search(/\d/))) return true
     const noFim = i === ultimo && g.depois.length === 0 && marcas.some(m => m.frase || m.fim === t.length)

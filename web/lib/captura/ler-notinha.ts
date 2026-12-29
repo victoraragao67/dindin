@@ -4,7 +4,7 @@ import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type ItemNota } from '../n
 import { grupoDe, type Grupo } from '../mercado/grupos'
 import { categoriaAprendida } from './aprender'
 import { contextoDoPrompt } from './interpretar'
-import { categoriaPorRegra, dataValidaOuHoje, normalizar, VALOR_MAX_CENTAVOS } from './texto'
+import { categoriaPorLugar, categoriaPorRegra, dataValidaOuHoje, normalizar, VALOR_MAX_CENTAVOS } from './texto'
 import type { ContextoCaptura, Interpretacao } from './regra'
 
 const Resposta = z.object({
@@ -92,7 +92,7 @@ export async function lerNotinha(
     sugestao: {
       valor_centavos:   total,
       categoria_id:     categoriaAprendida({ ...ctx, texto: loja ?? '' })
-        ?? (ctx.categorias.some(c => c.id === n.categoria_id) ? n.categoria_id! : categoriaPorRegra(loja ?? '', ctx.categorias, null)),
+        ?? (ctx.categorias.some(c => c.id === n.categoria_id) ? n.categoria_id! : categoriaPorRegra(loja ?? '', ctx.categorias, null) ?? categoriaPorLugar(loja ?? '', ctx.categorias)),
       pagador_id:       ctx.eu.id,
       data_compra:      dataValidaOuHoje(n.data, ctx.hoje),
       descricao:        loja,

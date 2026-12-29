@@ -27,6 +27,7 @@ const Corpo = z.discriminatedUnion('acao', [
   z.object({
     acao: z.literal('ajustar'), ...base, escopo,
     valor_centavos: z.number().optional(), pagador_id: z.string().optional(),
+    categoria_id: z.number().optional(), data_compra: z.string().optional(),
   }),
   // `gasto` é validado pela action
   z.object({
@@ -84,6 +85,7 @@ export async function POST(request: Request) {
   const r = pedido.acao === 'ajustar'
     ? await ajustarCaptura(pedido.id, {
         escopo: pedido.escopo, valor_centavos: pedido.valor_centavos, pagador_id: pedido.pagador_id,
+        categoria_id: pedido.categoria_id, data_compra: pedido.data_compra,
       })
     : pedido.acao === 'descartar' ? await descartarCaptura(pedido.id)
     : pedido.acao === 'juntar' ? await juntarNotinha(pedido.id, pedido.alvo)

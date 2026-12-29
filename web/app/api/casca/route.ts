@@ -21,6 +21,13 @@ export const dynamic = 'force-dynamic'
 const responder = (corpo: RespostaCasca) =>
   Response.json(corpo, { headers: { 'Cache-Control': 'private, no-store' } })
 
+/** Ids do mais para o menos usado */
+function maisUsadas(ids: number[]): number[] {
+  const vezes = new Map<number, number>()
+  for (const id of ids) vezes.set(id, (vezes.get(id) ?? 0) + 1)
+  return Array.from(vezes.entries()).sort((a, b) => b[1] - a[1]).map(([id]) => id)
+}
+
 export async function GET() {
   const user = await getUser()
   if (!user) return Response.json({ erro: 'sessao' }, { status: 401 })
@@ -30,7 +37,7 @@ export async function GET() {
   if (destino) return responder({ destino })
 
   const supabase = createClient()
-  const [pessoas, categorias, pendentes, saldo, fixas, contas, aprendizados, aReceber] = await Promise.all([
+  const [pessoas, categorias, pendentes, saldo, fixas, contas, aprendizados, aReceber, recentes] = await Promise.all([
     supabase.from('users').select('id, apelido, tema, email'),
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
     // A RLS já deixa de fora as pessoais do outro
@@ -44,6 +51,9 @@ export async function GET() {
     lerAprendizados(supabase, casal.casalId!, user.id),
     // Só para quem pagou, e só quando chega o dia de cobrar
     lerAReceber(supabase, { casalId: casal.casalId!, dono: user.id, ate: todayBRTStr() }).catch(() => undefined),
+    // Só para pôr as categorias prováveis na frente. Do casal: os pessoais ficam de fora
+    supabase.from('expenses').select('categoria_id').eq('casal_id', casal.casalId!).eq('origem', 'pwa').eq('cancelado', false)
+      .order('created_at', { ascending: false }).limit(100),
   ])
 
   // Resposta pela metade apagaria dados bons guardados no aparelho
@@ -67,6 +77,7 @@ export async function GET() {
       })),
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
       contas:     (contas.data ?? []) as unknown as ContaPendente[],
+      usadas:     maisUsadas((recentes.data ?? []).map(r => r.categoria_id)),
       aprendizados,
       aReceber,
       em:         new Date().toISOString(),

@@ -7,6 +7,7 @@ import { todayBRTStr } from '../date'
 import type { AgenteId } from '../agentes/registro'
 import type { Arquivo } from '../llm/gemini'
 import type { ItemNota } from '../notinha'
+import type { Campo } from '../cartao'
 import { contarEnvios, LIMITE_BYTES, LIMITE_DIA, tipoDoConteudo, type TipoArquivo } from './arquivo'
 import { duvidaDe } from './audio'
 import type { Escopo } from './escopo'
@@ -39,7 +40,8 @@ export type Envio = {
   casalId: string
   usuario: string
   escopo: Escopo
-  respondendo: boolean
+  /** O que faltava no cartão que perguntava. null = não havia pergunta */
+  respondendo: Campo[] | null
   /** Aba aberta ao gravar. Ausente em versão anterior do app: tudo é gasto */
   agente: AgenteId | null
   arquivo: Arquivo
@@ -48,12 +50,15 @@ export type Envio = {
   criadoEm: string
 }
 
+const CAMPOS: Campo[] = ['valor', 'categoria', 'pagador', 'data']
+
 const Campos = z.object({
   id: z.string().uuid(),
   usuario: z.string().uuid(),
   data: z.string(),
   escopo: z.enum(['casal', 'pessoal']),
-  respondendo: z.enum(['1']).optional(),
+  // '1' = versão anterior do app, que só perguntava o valor
+  respondendo: z.string().max(60).optional(),
   agente: z.enum(['dindin', 'contas', 'mercado']).optional(),
 })
 
@@ -136,7 +141,8 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   }
 
   return {
-    db, id, casalId: casal.casalId, usuario: user.id, escopo, respondendo: !!respondendo, agente: agente ?? null,
+    db, id, casalId: casal.casalId, usuario: user.id, escopo, 
+    respondendo: !respondendo ? null : respondendo === '1' ? ['valor'] : CAMPOS.filter(c => respondendo.split(',').includes(c)), agente: agente ?? null,
     arquivo: { mime, base64: bytes.toString('base64') }, ctx,
     criadoEm: principal?.created_at ?? reserva.data.created_at,
   }

@@ -11,13 +11,14 @@ const modelos = () => rede.mock.calls.map(c => String(c[0]).match(/models\/(.+):
 const LIMITES = { maxTokens: 8000, timeoutMs: 45_000 }
 
 beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.useFakeTimers()
   rede.mockReset()
   vi.stubGlobal('fetch', rede)
   vi.stubEnv('GEMINI_API_KEY', 'chave-de-teste')
   vi.stubEnv('GEMINI_MODEL', '')
 })
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 describe('lerComIA', () => {
   it('chave só no cabeçalho, nunca na URL nem no corpo', async () => {
@@ -86,6 +87,32 @@ describe('lerComIA', () => {
     rede.mockImplementation(async () => limite(espera))
     expect(await lerComIA('i', 'd', LIMITES)).toEqual({ falha: 'limite' })
     expect(rede).toHaveBeenCalledTimes(2)
+  })
+
+  it('a primeira tentativa trava: a reserva ainda responde', async () => {
+    const demorou = Object.assign(new Error('x'), { name: 'TimeoutError' })
+    const prazo = vi.spyOn(AbortSignal, 'timeout')
+    rede.mockRejectedValueOnce(demorou).mockResolvedValueOnce(resposta('{"a":1}'))
+    expect(await lerComIA('i', 'd', { maxTokens: 1500, timeoutMs: 12_000, primeiraMs: 7000 })).toEqual({ ok: { a: 1 } })
+    expect(prazo.mock.calls.map(c => c[0])).toEqual([7000, 12_000])
+    expect(modelos()).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'])
+  })
+
+  it('no log vai só o motivo, nunca o texto', async () => {
+    const log = vi.mocked(console.error)
+    const motivos: [unknown, () => void][] = [
+      ['limite', () => rede.mockImplementation(async () => limite())],
+      ['tempo', () => rede.mockRejectedValue(Object.assign(new Error('SEGREDO'), { name: 'TimeoutError' }))],
+      ['rede', () => rede.mockRejectedValue(new TypeError('SEGREDO'))],
+      ['formato', () => rede.mockImplementation(async () => resposta('SEGREDO'))],
+      [400, () => rede.mockImplementation(async () => new Response('SEGREDO', { status: 400 }))],
+    ]
+    for (const [motivo, preparar] of motivos) {
+      rede.mockReset(); log.mockClear(); preparar()
+      await gerarJson('i', 'SEGREDO')
+      expect(log.mock.calls[0]).toEqual(['[ia]', 'gemini-3.5-flash-lite', motivo])
+      expect(JSON.stringify(log.mock.calls)).not.toContain('SEGREDO')
+    }
   })
 
   it('resposta cortada é erro, mesmo que o JSON pareça inteiro', async () => {

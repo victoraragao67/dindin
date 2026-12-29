@@ -1,4 +1,5 @@
 import type { AgenteId } from './agentes/registro'
+import type { Campo } from './cartao'
 import type { TipoArquivo } from './captura/arquivo'
 import type { RespostaArquivo } from './captura/receber'
 import type { Escopo } from './captura/escopo'
@@ -19,8 +20,8 @@ export type EnvioLocal = {
   agente: AgenteId
   /** Foto pedida em "Terminei a compra" */
   compra: boolean
-  /** Anotação que esperava o valor quando a pessoa gravou */
-  respondendo: string | null
+  /** Cartão que perguntava algo quando a pessoa gravou, e o que faltava nele */
+  respondendo: { id: string; faltam: Campo[] } | null
   enviando: boolean
   erro: string | null
   tentar: boolean
@@ -72,7 +73,7 @@ export async function enviarArquivo(
   corpo.set('data', e.data)
   corpo.set('escopo', e.escopo)
   corpo.set('agente', e.agente)
-  if (e.respondendo) corpo.set('respondendo', '1')
+  if (e.respondendo) corpo.set('respondendo', e.respondendo.faltam.join() || '1')
   corpo.set('arquivo', e.arquivo, e.tipo)
   let res: Response
   try {

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { gerarJson } from '../llm/gemini'
+import { gerarJson, registrarFalha } from '../llm/gemini'
 import { categoriaAprendida } from './aprender'
 import { MAX_GASTOS } from './escopo'
 import { porRegra, type ContextoCaptura, type Interpretacao } from './regra'
@@ -10,20 +10,30 @@ export type { ContextoCaptura, Interpretacao, Pessoa } from './regra'
 /** Um gasto lido, com o pedaço da mensagem de onde ele saiu */
 export type GastoLido = Interpretacao & { texto: string }
 
+/** Campo ausente ou estranho vira "não sei": um campo ruim não derruba os outros */
+const texto = z.string().nullish().catch(null)
+/** 40, "40", "R$ 40,00" */
+const reais = z.union([z.number(), z.string().transform(s => {
+  const n = numerosDoTexto(s)[0]
+  return n ? n.centavos / 100 : null
+})]).nullish().catch(null)
+const id = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)]).nullish().catch(null)
+
 const GastoLLM = z.object({
-  trecho:       z.string().nullish(),
-  valor_reais:  z.number().nullable(),
-  categoria_id: z.number().int().nullable(),
-  pagador:      z.enum(['eu', 'parceiro']).nullable(),
-  data_compra:  z.string().nullable(),
-  descricao:    z.string().nullable(),
-})
+  trecho:       texto,
+  valor_reais:  reais,
+  categoria_id: id,
+  pagador:      z.enum(['eu', 'parceiro']).nullish().catch(null),
+  data_compra:  texto,
+  descricao:    texto,
+}).refine(g => g.valor_reais !== undefined || g.categoria_id !== undefined)
 type GastoIA = z.infer<typeof GastoLLM>
 export const GastosLLM = z.array(GastoLLM).max(MAX_GASTOS)
-const RespostaLLM = z.object({ gastos: GastosLLM.min(1) })
+/** O modelo às vezes devolve só a lista, sem o "gastos" em volta */
+const RespostaLLM = z.union([z.object({ gastos: GastosLLM.min(1) }), GastosLLM.min(1).transform(gastos => ({ gastos }))])
 
-/** Cabem dez gastos; resposta cortada não é JSON válido e cai nas regras */
-const LIMITES = { maxTokens: 1500, timeoutMs: 8000 }
+/** Cabem dez gastos. Se o modelo principal travar, sobram 5 s para a reserva. O aparelho espera 20 s. */
+const LIMITES = { maxTokens: 1500, timeoutMs: 12_000, primeiraMs: 7000 }
 
 /** Categorias, pessoas e dia: igual para texto, áudio e foto. */
 export function contextoDoPrompt(ctx: ContextoCaptura): string {
@@ -38,7 +48,7 @@ export const FORMATO_GASTOS =
 export const REGRAS_GASTOS = `- gastos: quase sempre um. Mais de um só se o texto tiver compras diferentes, cada uma com seu próprio valor. No máximo ${MAX_GASTOS}, na ordem do texto.
 - trecho: o pedaço do texto que fala daquele gasto, copiado letra por letra, sem repetir palavras entre os gastos.
 - valor_reais: o total pago, exatamente como está no texto. Quantidade não é valor ("2 pizzas por 90" = 90). Sem valor no texto = null. Nunca estime nem calcule.
-- categoria_id: um id da lista, ou null se não der para saber.
+- categoria_id: o id da categoria mais provável, mesmo sem o nome dela no texto ("padaria" = mercado). null só quando nenhuma servir.
 - pagador: "parceiro" só se o texto disser que o parceiro pagou; senão "eu".
 - data_compra: resolva "ontem", "sexta" etc. a partir de hoje. Sem data = hoje.
 - descricao: o que foi comprado, em até 5 palavras, sem valor nem data.`
@@ -57,8 +67,12 @@ ${REGRAS_GASTOS}`
 /** Lança se a IA falhar; null se a resposta não servir. O escopo não passa por aqui. */
 export async function porLLM(ctx: ContextoCaptura): Promise<GastoLido[] | null> {
   const bruto = await gerarJson(montarInstrucao(ctx), JSON.stringify({ texto: ctx.texto }), LIMITES)
+  // A falha da chamada já foi registrada
+  if (bruto === null) return null
   const parsed = RespostaLLM.safeParse(bruto)
-  return parsed.success ? conferirGastos(ctx, parsed.data.gastos) : null
+  const lidos = parsed.success ? conferirGastos(ctx, parsed.data.gastos) : null
+  if (!lidos) registrarFalha('texto', 'formato')
+  return lidos
 }
 
 /** Só passa o que está mesmo no texto: trecho, valor, categoria e pessoa. null = não serve. */
@@ -77,7 +91,7 @@ export function conferirGastos(ctx: ContextoCaptura, gastos: GastoIA[]): GastoLi
     }
 
     // Só vale o valor que está escrito no texto — a IA não pode inventar
-    const centavos = r.valor_reais === null ? null : Math.round(r.valor_reais * 100)
+    const centavos = r.valor_reais == null ? null : Math.round(r.valor_reais * 100)
     const valorConfere = centavos !== null && numerosDoTexto(texto).some(n => n.centavos === centavos)
     if (gastos.length > 1 && !valorConfere) return null
 
@@ -85,7 +99,7 @@ export function conferirGastos(ctx: ContextoCaptura, gastos: GastoIA[]): GastoLi
       texto,
       valor_centavos:   valorConfere ? centavos : null,
       // O que a pessoa ensinou vale mais que o palpite da IA
-      categoria_id:     categoriaAprendida({ ...ctx, texto }) ?? (ctx.categorias.some(c => c.id === r.categoria_id) ? r.categoria_id : null),
+      categoria_id:     categoriaAprendida({ ...ctx, texto }) ?? (ctx.categorias.find(c => c.id === r.categoria_id)?.id ?? null),
       pagador_id:       r.pagador === 'parceiro' && ctx.parceiro ? ctx.parceiro.id : ctx.eu.id,
       data_compra:      dataValidaOuHoje(r.data_compra, ctx.hoje),
       descricao:        r.descricao?.trim().slice(0, 200) || null,

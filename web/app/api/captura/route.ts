@@ -16,6 +16,8 @@ import { todayBRTStr } from '@/lib/date'
  */
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+/** A IA pode levar 12 s; o padrão da Vercel pode cortar antes */
+export const maxDuration = 30
 
 const LIMITE_DIARIO = 50
 

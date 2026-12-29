@@ -1,6 +1,8 @@
 import { categoriaAprendida, type Aprendizado } from './aprender'
 import type { Escopo } from './escopo'
+import { emAlgarismos } from './extenso'
 import {
+  categoriaPorLugar,
   categoriaPorRegra,
   dataPorRegra,
   normalizar,
@@ -43,7 +45,7 @@ export type Interpretacao = {
 
 export function porRegra(ctx: ContextoCaptura): Interpretacao {
   const valor     = valorPorRegra(ctx.texto, ctx.categorias)
-  const categoria = categoriaAprendida(ctx) ?? categoriaPorRegra(ctx.texto, ctx.categorias, valor)
+  const categoria = categoriaAprendida(ctx) ?? categoriaPorRegra(ctx.texto, ctx.categorias, valor) ?? categoriaPorLugar(ctx.texto, ctx.categorias)
   const entendeu  = valor !== null || categoria !== null
   return {
     valor_centavos:   valor,
@@ -63,7 +65,7 @@ const DATA_QUE_A_REGRA_NAO_LE =
 /** O que as regras não entenderam. Só isto pode ser preenchido pela IA. */
 export function camposPendentes(texto: string, lido: Interpretacao, euId: string): CampoPendente[] {
   if (lido.interpretado_por === 'llm') return []
-  const t = normalizar(texto)
+  const t = emAlgarismos(normalizar(texto))
   const campos: CampoPendente[] = []
   if (lido.valor_centavos === null) campos.push('valor_centavos')
   if (lido.categoria_id === null) campos.push('categoria_id')

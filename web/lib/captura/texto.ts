@@ -1,3 +1,5 @@
+import { emAlgarismos } from './extenso'
+
 /**
  * Leitura determinística do texto de uma captura (sem IA, sem I/O).
  * Usada como plano B da IA e para conferir o que ela devolve.
@@ -41,7 +43,7 @@ function paraCentavos(bruto: string): number {
 
 /** Números que podem ser um valor. Ignora datas, horas, %, "3x" e o valor da parcela. */
 export function numerosDoTexto(texto: string): NumeroNoTexto[] {
-  const t = normalizar(texto)
+  const t = emAlgarismos(normalizar(texto))
     .replace(/\b\d{1,2}\s*x\s*(?:de\s*)?r\$\s*\d[\d.,]*/g, ' ')  // 3x de R$ 50
     .replace(/\b\d{1,2}\s*x\s*de\s*\d[\d.,]*/g, ' ')             // 3x de 50
     .replace(/\b\d{1,2}\s*(?:x|vezes|parcelas)(?![a-z0-9])/g, ' ')
@@ -104,6 +106,25 @@ export function categoriaPorRegra(
   return melhor?.id ?? null
 }
 
+/** Lugares que quase todo mundo escreve, por nome de categoria padrão */
+const LUGARES: [string, RegExp][] = [
+  ['mercado',     /\b(?:padaria|acougue|hortifruti)s?\b/],
+  ['restaurante', /\b(?:lanchonete|cafe|pizza|pizzaria)s?\b/],
+  ['transporte',  /\b(?:estacionamento|pedagio|posto)s?\b/],
+  ['pet',         /\b(?:racao|racoes|veterinari[oa]|pet\s?shop)s?\b/],
+  ['saude',       /\b(?:exame|remedio)s?\b/],
+]
+
+/** Último recurso das regras: só se a categoria existir com esse nome. */
+export function categoriaPorLugar(texto: string, categorias: CategoriaCaptura[]): number | null {
+  const t = normalizar(texto)
+  for (const [nome, lugares] of LUGARES) {
+    const c = lugares.test(t) && categorias.find(x => normalizar(x.nome).trim().replace(/s$/, '') === nome)
+    if (c) return c.id
+  }
+  return null
+}
+
 /** Quem pagou: só é o outro se o apelido dele aparecer como quem pagou. */
 export function parceiroPagou(texto: string, apelidoParceiro: string | null): boolean {
   if (!apelidoParceiro) return false
@@ -141,7 +162,7 @@ export function dataPorRegra(texto: string, hoje: string): string {
 
 /** "em 3x", "3 vezes" → 3. A captura não guarda parcelas; a revisão usa isto. */
 export function parcelasDoTexto(texto: string): number | null {
-  const m = normalizar(texto).match(/\b(\d{1,2})\s*(?:x|vezes|parcelas)(?![a-z0-9])/)
+  const m = emAlgarismos(normalizar(texto)).match(/\b(\d{1,2})\s*(?:x|vezes|parcelas)(?![a-z0-9])/)
   const n = m ? parseInt(m[1], 10) : 0
   return n >= 2 && n <= 24 ? n : null
 }

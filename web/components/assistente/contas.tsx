@@ -7,11 +7,15 @@ import { CHAVE_ASSINATURAS, type DadosCasca } from '@/lib/casca'
 import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
 import { adiar, buscarMes, confirmar, lerRegistros, mudarModo, ouvirRegistros, pedir, separar, type Quem } from '@/lib/contas/estado'
 import { horaDeRevisar, pareceAssinatura, type Assinatura } from '@/lib/contas/assinaturas'
-import { contaDoTexto, DIA_MAX, interpretarResposta } from '@/lib/contas/resposta'
+import { contaDoTexto, DIA_MAX, diaDito, interpretarResposta } from '@/lib/contas/resposta'
+import { respostaDoCartao } from '@/lib/captura/resposta'
+import { aConferir, proximaDivisao } from '@/lib/cartao'
 import { paraCampo } from '@/lib/notinha'
 import { RevisarAssinaturas } from './assinaturas'
 import { ContasPendentes, ID_PENDENTES } from './cartao-conta'
-import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, Texto, valorValido } from './pecas'
+import { Categorias, Escrever, Opcao, Pergunta } from './controles'
+import { CARTAO, Claro, CORES, Erro, Texto, valorValido } from './pecas'
+import { BotaoCerto, Tocavel, useCampo } from './tocavel'
 
 /* Tudo das contas, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
 
@@ -141,15 +145,21 @@ const Total = ({ nome, valor }: { nome: string; valor: number }) => (
   <div className="flex justify-between gap-3"><dt style={{ color: 'var(--muted)' }}>{nome}</dt><dd className="font-semibold">{reais(valor)}</dd></div>
 )
 
-/** Cadastro por texto: a pessoa confere tudo antes de salvar. */
+type CampoConta = 'nome' | 'valor' | 'categoria' | 'dia'
+
+/** A conta nova na tela ouve o que é escrito no campo de baixo. false = não era para ela */
+let ouvinte: ((texto: string) => boolean) | null = null
+export const responderRascunho = (texto: string) => ouvinte?.(texto) ?? false
+
+/** Cadastro por texto: pergunta só o que falta, e a pessoa confere antes de salvar. */
 function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosCasca; quem: Quem; onFim: () => void }) {
   const { eu, parceiro } = dados
   const [lido] = useState(() => contaDoTexto(texto, dados.categorias, parceiro?.apelido ?? null))
   const [nome, setNome] = useState(lido.nome)
-  const [dia, setDia] = useState(lido.dia ? String(lido.dia) : '')
-  const [valor, setValor] = useState(lido.valor ? paraCampo(lido.valor) : '')
-  const [categoria, setCategoria] = useState(lido.categoria_id ? String(lido.categoria_id) : '')
-  const [pagador, setPagador] = useState(lido.parceiroPaga && parceiro ? parceiro.id : eu.id)
+  const [dia, setDia] = useState(lido.dia)
+  const [valor, setValor] = useState(lido.valor)
+  const [categoria, setCategoria] = useState(lido.categoria_id)
+  const [pagador, setPagador] = useState(lido.parceiroPaga && parceiro ? parceiro : eu)
   const [deQuem, setDeQuem] = useState<string | null>(null)
   const [modo, setModo] = useState<'perguntar' | 'automatico'>('perguntar')
   const [erro, setErro] = useState<string | null>(null)
@@ -157,25 +167,49 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
   const [marcada, setMarcada] = useState<boolean | null>(null)
   const assinatura = marcada ?? pareceAssinatura(nome)
   const [ocupado, setOcupado] = useState(false)
-  const topo = useRef<HTMLFormElement>(null)
-  useEffect(() => { topo.current?.scrollIntoView({ block: 'start' }) }, [])
 
-  const n = /^\d{1,2}$/.test(dia) ? Number(dia) : 0
-  const pessoas = [eu, ...(parceiro ? [parceiro] : [])]
+  const faltam: CampoConta[] = []
+  if (!nome) faltam.push('nome')
+  if (!valor) faltam.push('valor')
+  if (!categoria) faltam.push('categoria')
+  if (!dia) faltam.push('dia')
+  const { caixa, campo, tocado, tocar, fechar } = useCampo(faltam)
+  const topo = useRef(false)
+  useEffect(() => {
+    if (!topo.current) caixa.current?.scrollIntoView({ block: 'start' })
+    topo.current = true
+  }, [caixa])
+
+  useEffect(() => {
+    ouvinte = t => {
+      for (const c of faltam) {
+        if (c === 'dia') {
+          const d = diaDito(t)
+          if (d) { setDia(d); return true }
+        } else if (c === 'nome') {
+          // Nome é texto livre: só com cara de nome, para "80 no mercado" seguir sendo um gasto
+          if (campo === 'nome' && /^[^\d?]{2,40}$/.test(t.trim()) && t.trim().split(/\s+/).length <= 4) {
+            setNome(t.trim().charAt(0).toUpperCase() + t.trim().slice(1))
+            return true
+          }
+        } else {
+          const r = respostaDoCartao([c], t, dados, quem.hoje)?.ajuste
+          if (r?.valor_centavos) { setValor(r.valor_centavos); return true }
+          if (r?.categoria_id) { setCategoria(r.categoria_id); return true }
+        }
+      }
+      return false
+    }
+    return () => { ouvinte = null }
+  })
 
   async function salvar() {
-    const centavos = valorValido(valor)
-    if (!nome.trim()) return setErro('Diga o nome da conta.')
-    if (n < 1 || n > DIA_MAX) {
-      return setErro(n > DIA_MAX && n <= 31 ? 'Nem todo mês tem esse dia. Use até o dia 28.' : 'Diga o dia, de 1 a 28.')
-    }
-    if (!centavos) return setErro('Escreva só o valor, como 92,50.')
-    if (!categoria) return setErro('Escolha a categoria.')
+    if (!nome || !valor || !categoria || !dia || ocupado) return
     setOcupado(true)
     const r = await pedir({
-      acao: 'criar', usuario: quem.usuario, descricao: nome.trim(), dia_do_mes: n, valor_centavos: centavos,
-      categoria_id: Number(categoria), pagador_apelido: pessoas.find(p => p.id === pagador)!.apelido,
-      divisao: !deQuem ? '50_50' : deQuem === pagador ? 'so_pagador' : 'so_outro', modo, assinatura,
+      acao: 'criar', usuario: quem.usuario, descricao: nome, dia_do_mes: dia, valor_centavos: valor,
+      categoria_id: categoria, pagador_apelido: pagador.apelido,
+      divisao: !deQuem ? '50_50' : deQuem === pagador.id ? 'so_pagador' : 'so_outro', modo, assinatura,
     })
     setOcupado(false)
     if ('erro' in r) return setErro(r.erro)
@@ -183,46 +217,63 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
     onFim()
   }
 
-  const campo = 'mt-1 h-12 w-full min-w-0 rounded-xl border bg-transparent px-3 text-base'
+  const pronto = <T,>(mudar: (v: T) => void) => (v: T) => { setErro(null); fechar(); mudar(v) }
+  const mudar = (c: CampoConta) => (faltam.includes(c) ? undefined : () => tocar(c))
+  const dono = [eu, parceiro].find(p => p?.id === deQuem)
+  const nomeCategoria = dados.categorias.find(c => c.id === categoria)?.nome
+  const perguntar = { onFechar: tocado ? fechar : undefined }
+  const aviso = valor ? aConferir(valor) : null
   return (
-    <form
-      ref={topo}
-      aria-label="Conta nova"
-      className={`${CARTAO} flex flex-col gap-3.5`}
-      style={CORES}
-      onChange={() => setErro(null)}
-      onSubmit={e => { e.preventDefault(); void salvar() }}
-    >
+    <section ref={caixa} aria-label="Conta nova" className={`${CARTAO} flex flex-col gap-3.5`} style={CORES}>
       <h2 className="text-[27px] font-semibold leading-tight tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>Conta que se repete todo mês</h2>
       {parceiro && <p className="text-sm" style={{ color: 'var(--muted)' }}>É do casal: {parceiro.apelido} também vê.</p>}
-      <label className="text-sm">Nome
-        <input value={nome} maxLength={80} onChange={e => setNome(e.target.value)} className={campo} style={{ borderColor: 'var(--border)' }} />
-      </label>
-      <div className="flex gap-2.5">
-        <label className="w-24 text-sm">Dia
-          <input inputMode="numeric" value={dia} maxLength={2} onChange={e => setDia(e.target.value)} className={campo} style={{ borderColor: 'var(--border)' }} />
-        </label>
-        <label className="min-w-0 flex-1 text-sm">Valor (R$)
-          <CampoValor valor={valor} onMudar={setValor} className="mt-1 w-full" />
-        </label>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <Tocavel onClick={mudar('nome')} aberto={campo === 'nome'} rotulo={`${nome}. Corrigir o nome`} className="text-lg font-semibold [overflow-wrap:anywhere]">{nome || 'Falta o nome'}</Tocavel>
+          <Tocavel onClick={mudar('valor')} aberto={campo === 'valor'} rotulo={`${valor && reais(valor)}. Corrigir o valor`} className="text-2xl font-semibold">{valor ? reais(valor) : 'Falta o valor'}</Tocavel>
+          <Tocavel onClick={mudar('categoria')} aberto={campo === 'categoria'} rotulo={`${nomeCategoria}. Corrigir a categoria`} className="text-base font-semibold">{nomeCategoria ?? 'Falta a categoria'}</Tocavel>
+        </div>
+        <Tocavel onClick={mudar('dia')} aberto={campo === 'dia'} rotulo={`Dia ${dia}. Corrigir o dia`} className="shrink-0 text-right text-base">{dia ? `Dia ${dia}` : 'Falta o dia'}</Tocavel>
       </div>
-      {lido.diaPedido && <p className="text-sm">Nem todo mês tem dia {lido.diaPedido}. Sugiro o dia 28.</p>}
-      {n >= 1 && n <= DIA_MAX && n < Number(quem.hoje.slice(8)) && (
-        <p className="text-sm" style={{ color: 'var(--muted)' }}>O dia {n} já passou: {modo === 'perguntar' ? 'pergunto da conta deste mês assim que você salvar' : 'registro a deste mês amanhã cedo'}.</p>
+
+      {campo === 'nome' && (
+        <Pergunta key="nome" nome="Que conta é?" {...perguntar}>
+          <Escrever rotulo="Nome da conta" inicial={nome} focar={tocado} ler={t => t.trim() || null} recusa="Diga o nome da conta." onPronto={pronto(setNome)} />
+        </Pergunta>
       )}
-      <label className="text-sm">Categoria
-        <select value={categoria} onChange={e => setCategoria(e.target.value)} className={campo} style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-          <option value="">Escolher</option>
-          {dados.categorias.map(c => <option key={c.id} value={c.id}>{c.emoji} {c.nome}</option>)}
-        </select>
-      </label>
-      {parceiro && (
-        <>
-          <Escolha nome="Quem paga" atual={pagador} onMudar={setPagador} opcoes={pessoas.map(p => [p.id, p.apelido])} />
-          <Escolha nome="De quem é" atual={deQuem} onMudar={setDeQuem} opcoes={[[null, '50/50'], ...pessoas.map((p): [string, string] => [p.id, `Só ${p.apelido}`])]} />
-        </>
+      {campo === 'valor' && (
+        <Pergunta key="valor" nome="Quanto costuma vir?" {...perguntar}>
+          <Escrever tipo="valor" rotulo="Valor em reais" inicial={valor ? paraCampo(valor) : ''} focar={tocado} ler={valorValido} recusa="Escreva só o valor, como 92,50." onPronto={pronto(setValor)} />
+        </Pergunta>
       )}
-      <Escolha nome="No vencimento" atual={modo} onMudar={setModo} opcoes={[['perguntar', 'Pergunte antes'], ['automatico', 'Registre sozinho']]} />
+      {campo === 'categoria' && (
+        <Pergunta key="categoria" nome="Qual é a categoria?" {...perguntar}>
+          <Categorias dados={dados} atual={categoria} onEscolher={pronto(setCategoria)} />
+        </Pergunta>
+      )}
+      {campo === 'dia' && (
+        <Pergunta key="dia" nome="Que dia vence?" {...perguntar}>
+          <Escrever
+            tipo="numero" rotulo="Dia do vencimento" inicial={dia ? String(dia) : ''} focar={tocado}
+            ler={t => (/^\d{1,2}$/.test(t) && +t >= 1 && +t <= DIA_MAX ? Number(t) : null)} recusa="Diga o dia, de 1 a 28. Nem todo mês tem 29, 30 e 31."
+            onPronto={pronto(setDia)}
+          />
+        </Pergunta>
+      )}
+
+      {lido.diaPedido && dia === DIA_MAX && <p className="text-sm">Nem todo mês tem dia {lido.diaPedido}. Sugiro o dia 28.</p>}
+      {dia !== null && dia < Number(quem.hoje.slice(8)) && (
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>O dia {dia} já passou: {modo === 'perguntar' ? 'pergunto da conta deste mês assim que você salvar' : 'registro a deste mês amanhã cedo'}.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {parceiro && (
+          <>
+            <Opcao onClick={() => setPagador(p => (p.id === eu.id ? parceiro : eu))}>{pagador.apelido} paga</Opcao>
+            <Opcao onClick={() => setDeQuem(proximaDivisao(dono ?? null, eu, parceiro))}>{dono ? `Só ${dono.apelido}` : '50/50'}</Opcao>
+          </>
+        )}
+        <Opcao onClick={() => setModo(m => (m === 'perguntar' ? 'automatico' : 'perguntar'))}>{modo === 'perguntar' ? 'Pergunte antes' : 'Registre sozinho'}</Opcao>
+      </div>
       <label className="flex min-h-[44px] items-center gap-3 text-base">
         <input type="checkbox" checked={assinatura} onChange={e => setMarcada(e.target.checked)} className="h-6 w-6 shrink-0" style={{ accentColor: 'var(--acao)' }} />
         <span>É uma assinatura
@@ -231,31 +282,18 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
           </span>
         </span>
       </label>
+      {!campo && aviso && <p role="status" className="text-base font-semibold">{aviso}</p>}
       {erro && <Erro>{erro}</Erro>}
       <div className="flex flex-wrap gap-2">
-        <Escuro submeter desligado={ocupado}>{ocupado ? 'Salvando…' : 'Salvar conta'}</Escuro>
+        {!campo && (
+          <BotaoCerto
+            onClick={() => void salvar()}
+            className="min-h-[46px] rounded-full px-4 text-[15px] font-semibold transition-opacity active:opacity-70"
+            style={{ background: 'var(--ink)', color: 'var(--card)' }}
+          >{ocupado ? 'Salvando…' : 'Salvar conta'}</BotaoCerto>
+        )}
         <Claro onClick={onFim}>Descartar</Claro>
       </div>
-    </form>
-  )
-}
-
-function Escolha<T extends string | null>({ nome, atual, opcoes, onMudar }: { nome: string; atual: T; opcoes: [T, string][]; onMudar: (v: T) => void }) {
-  return (
-    <div role="group" aria-label={nome} className="space-y-1">
-      <p className="text-sm">{nome}</p>
-      <div className="flex flex-wrap gap-1.5">
-        {opcoes.map(([v, rotulo]) => (
-          <button
-            key={rotulo}
-            type="button"
-            aria-pressed={v === atual}
-            onClick={() => onMudar(v)}
-            className="min-h-[44px] rounded-full border px-3.5 text-sm font-semibold transition-opacity active:opacity-70"
-            style={v === atual ? { background: 'var(--ink)', borderColor: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--bg)', borderColor: 'var(--border)' }}
-          >{rotulo}</button>
-        ))}
-      </div>
-    </div>
+    </section>
   )
 }

@@ -19,6 +19,8 @@ export type Ajuste = {
   valor_centavos?: number
   parcelas?: number
   pagador_id?: string
+  categoria_id?: number
+  data_compra?: string
   /** Gasto só de uma pessoa (id), ou null para 50/50 */
   deQuem?: string | null
 }
@@ -376,7 +378,7 @@ export async function subirFila(
 
 const refinando = new Set<string>()
 
-/** Pede à IA o que as regras não leram. Fora da subida: até 5 s por item. */
+/** Pede à IA o que as regras não leram. Fora da subida: até 12 s por item. */
 export async function refinarFila(
   fila: Armazem,
   api: ApiFila,
@@ -441,6 +443,7 @@ export const apiFila: ApiFila = {
   ajustar:     i => chamar(URL_FILA, {
     acao: 'ajustar', usuario: i.usuario, id: i.id, escopo: i.escopo,
     valor_centavos: i.ajuste.valor_centavos, pagador_id: i.ajuste.pagador_id,
+    categoria_id: i.ajuste.categoria_id, data_compra: i.ajuste.data_compra,
   }),
   confirmar:   (i, d) => chamar(URL_FILA, {
     acao: 'confirmar', usuario: i.usuario, id: i.id, escopo: i.escopo, gasto: d.gasto,

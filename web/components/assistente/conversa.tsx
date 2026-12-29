@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { flushSync } from 'react-dom'
-import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, carregarRacha, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas, type ModuloRacha } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
 import type { NovoGastoInput } from '@/app/(app)/actions'
@@ -13,7 +13,8 @@ import { assumirCampo } from '@/lib/campo'
 import { normalizar, numerosDoTexto } from '@/lib/captura/texto'
 import { mencionaRacha } from '@/lib/racha/mencao'
 import { camposPendentes } from '@/lib/captura/regra'
-import { divisaoDe, lerCartao, respostaDeValor, textoPrivacidade } from '@/lib/cartao'
+import { divisaoDe, lerCartao, textoPrivacidade, type Campo } from '@/lib/cartao'
+import { respostaDoCartao } from '@/lib/captura/resposta'
 import { CHAVE_ESCOPO, CHAVE_TEMA, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
@@ -29,6 +30,7 @@ import { FaixaAgentes } from './faixa-agentes'
 import type { Fala, FalaCartao as TelaFala } from './fala'
 import { IconeExemplo, IconePainel } from './icones'
 import type { AvisosGasto as TelaAvisos } from './avisos-gasto'
+import type { Controle as TelaControle } from './controles'
 import type { Notinha as TelaNotinha } from './notinha'
 import type { Ouvindo as TelaOuvindo } from './ouvindo'
 
@@ -38,6 +40,8 @@ type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; 
 /** Fora do peso da abertura; a página inicial cita os arquivos pelo nome */
 const carregarNotinha = () => import(/* webpackChunkName: "notinha" */ './notinha')
 const carregarAvisos = () => import(/* webpackChunkName: "avisos" */ './avisos-gasto')
+/** Valor, categoria, quem pagou e data, um por vez dentro do cartão */
+const carregarControles = () => import(/* webpackChunkName: "controles" */ './controles')
 /** Reduzir, enviar e mostrar o arquivo: já baixado quando a pessoa tocar */
 const carregarEnvio = () => import(/* webpackChunkName: "envio" */ './envio-arquivo')
 /** O que o DinDin responde quando a mensagem não é um gasto */
@@ -53,6 +57,7 @@ const RELOGIO_MS = 30_000
 let jaMediu = false
 
 export function Conversa() {
+  const router = useRouter()
   const campo  = useRef<HTMLInputElement>(null)
   const fim    = useRef<HTMLDivElement>(null)
   // Valor atual para as funções assíncronas, sem depender do render
@@ -79,6 +84,7 @@ export function Conversa() {
   const [racha, setRacha] = useState<ModuloRacha | null>(null)
   const [fala, setFala] = useState<{ Tela: typeof TelaFala } | null>(null)
   const [avisos, setAvisos] = useState<{ Tela: typeof TelaAvisos } | null>(null)
+  const [controles, setControles] = useState<{ Tela: typeof TelaControle } | null>(null)
   /** Conta nova sendo conferida: o texto que a pessoa escreveu */
   const [rascunho, setRascunho] = useState<string | null>(null)
   const [falas, setFalas] = useState<Fala[]>([])
@@ -254,6 +260,12 @@ export function Conversa() {
   const temAvisos = itens.some(i => i.parecida || i.aprendido)
   useEffect(() => { if (temAvisos) void carregarAvisos().then(m => setAvisos({ Tela: m.AvisosGasto })).catch(() => {}) }, [temAvisos])
 
+  // Falhou sem internet e o arquivo não estava guardado: tenta de novo quando ela volta
+  const temAberto = itens.some(i => !i.feito) || !!dados?.pendentes.length
+  useEffect(() => {
+    if (temAberto && !controles) void carregarControles().then(m => setControles({ Tela: m.Controle })).catch(() => {})
+  }, [controles, semRede, temAberto])
+
   const temFalas = falas.length > 0
   useEffect(() => { if (temFalas) void carregarFala().then(m => setFala({ Tela: m.FalaCartao })).catch(() => {}) }, [temFalas])
 
@@ -383,8 +395,14 @@ export function Conversa() {
 
   /* ── Ações ──────────────────────────────────────────────────── */
 
-  const esperaValor = (i: ItemFila | undefined): i is ItemFila =>
-    !!i && !i.feito && !i.decisao && lerCartao(i, dadosRef.current).valor === null
+  /** O que o cartão está perguntando; vazio se não pergunta nada */
+  const faltamEm = (i: ItemFila | undefined): Campo[] => (i && !i.feito && !i.decisao ? lerCartao(i, dadosRef.current).faltam : [])
+
+  /** O texto responde ao que o cartão pergunta? null = é outra mensagem */
+  const respostaPara = (i: ItemFila | undefined, texto: string) => {
+    const d = dadosRef.current
+    return respostaDoCartao(faltamEm(i), texto, d ?? { categorias: [], eu: { id: '', apelido: '' }, parceiro: null }, todayBRTStr())
+  }
 
   /** Áudio ou foto. O arquivo fica na memória até ser lido ou descartado. */
   async function mandarArquivo(e: EnvioLocal) {
@@ -408,9 +426,10 @@ export function Conversa() {
 
     try {
       if ('resposta' in r.ok) {
-        const alvo = (await filaLocal.listar(usuario)).find(i => i.id === e.respondendo)
-        const resposta = respostaDeValor(r.ok.resposta)
-        if (esperaValor(alvo) && resposta) await ajustar(alvo, { ajuste: resposta.ajuste, ...resposta.sinal })
+        const alvo = (await filaLocal.listar(usuario)).find(i => i.id === e.respondendo?.id)
+        const resposta = respostaPara(alvo, r.ok.resposta)
+        if (e.agente === 'contas') await responder(r.ok.resposta, 'contas')
+        else if (alvo && resposta) await ajustar(alvo, { ajuste: resposta.ajuste, ...resposta.sinal })
         // Resolvida enquanto o áudio era lido: o que foi dito não se perde
         else if (campo.current && !campo.current.value) campo.current.value = r.ok.resposta
       } else if ('fala' in r.ok) {
@@ -437,7 +456,10 @@ export function Conversa() {
   const novoEnvio = (tipo: EnvioLocal['tipo'], arquivo: Blob, segundos = 0, compra = false): EnvioLocal => ({
     id: crypto.randomUUID(), tipo, arquivo, segundos, data: todayBRTStr(), agente, compra,
     escopo: compra ? 'casal' : escopo,
-    respondendo: tipo === 'audio' && agente === 'dindin' && esperaValor(ultimo) ? ultimo.id : null, enviando: true, erro: null, tentar: true,
+    respondendo: tipo !== 'audio' ? null
+      : agente === 'contas' ? (rascunho !== null ? { id: '', faltam: [] } : null)
+      : agente === 'dindin' && ultimo && faltamEm(ultimo).length ? { id: ultimo.id, faltam: faltamEm(ultimo) } : null,
+    enviando: true, erro: null, tentar: true,
   })
 
   async function fotografar(foto: File, compra = false) {
@@ -466,7 +488,7 @@ export function Conversa() {
       if (r.falha === 'outra-conta') window.location.reload()
       return r.falha === 'recusado' ? r.erro : 'Sem internet para corrigir agora. Tente de novo.'
     }
-    const { valor_centavos: _, ...ajuste } = item.ajuste
+    const { valor_centavos: _, data_compra: __, ...ajuste } = item.ajuste
     const lido = lerCartao(item, dados).lido
     await decidir(item, {
       loja: c.loja, itens: c.itens, texto: textoDaNotinha(c.loja), ajuste,
@@ -516,6 +538,8 @@ export function Conversa() {
   /** Vai para o agente certo sem a pessoa escolher. Sem saber quem é, tudo é gasto: nada se perde. */
   async function responder(texto: string, aba: AgenteId): Promise<void> {
     const d = dadosRef.current
+    // Conta nova na tela: "dia 5" e "mercado" são dela
+    if (aba === 'contas' && rascunho !== null && contas?.responderRascunho(texto)) return limpar()
     if (d?.contas?.length && aba !== 'mercado') {
       const resposta = await carregarContas().then(m => m.responderConta(texto, d, aba, quem(d.eu.id))).catch(() => false as const)
       if (resposta !== false) {
@@ -525,7 +549,7 @@ export function Conversa() {
     }
     // "Racha com 3 amigos", sem valor: é do gasto que está logo acima
     if (d && aba === 'dindin' && ultimo && !numerosDoTexto(texto).length && mencionaRacha(normalizar(texto), d.parceiro?.apelido) === 'verbo'
-      && (esperaValor(ultimo) || lerCartao(ultimo, d).racha) && !(ultimo.racha && ultimo.racha.feito)) {
+      && (faltamEm(ultimo).includes('valor') || lerCartao(ultimo, d).racha) && !(ultimo.racha && ultimo.racha.feito)) {
       limpar()
       return void await decidir(ultimo, { racha: { texto } })
     }
@@ -553,12 +577,10 @@ export function Conversa() {
     if (!texto) return
 
     // "Anotei. Quanto foi?" → a resposta completa a mesma anotação
-    if (agente === 'dindin' && esperaValor(ultimo)) {
-      const resposta = respostaDeValor(texto)
-      if (resposta) {
-        if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
-        return
-      }
+    const resposta = agente === 'dindin' && respostaPara(ultimo, texto)
+    if (ultimo && resposta) {
+      if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
+      return
     }
     await responder(texto, agente)
   }
@@ -604,6 +626,10 @@ export function Conversa() {
 
   /** Muda o item e sobe. O que veio do servidor entra na fila no primeiro toque. */
   async function decidir(item: ItemFila, mudanca: Partial<ItemFila>): Promise<boolean> {
+    const { decisao } = mudanca
+    if (decisao?.tipo === 'confirmar' && decisao.corrigiu === undefined) {
+      mudanca = { ...mudanca, decisao: { ...decisao, corrigiu: lerCartao(item, dadosRef.current).corrigiu } }
+    }
     try {
       if (!itens.some(i => i.id === item.id)) await filaLocal.guardar(item)
       await filaLocal.alterar(item.id, { erro: null, parecida: null, ...mudanca })
@@ -628,7 +654,7 @@ export function Conversa() {
     try { localStorage.setItem(CHAVE_ESCOPO, e) } catch {}
   }
 
-  function completar(item: ItemFila) {
+  function editar(item: ItemFila) {
     const c = lerCartao(item, dados)
     void abrirFormulario({
       id: item.id,
@@ -652,7 +678,8 @@ export function Conversa() {
       perguntando={item === ultimo}
       onAjustar={m => ajustar(item, m)}
       onConfirmar={gasto => decidir(item, { decisao: { tipo: 'confirmar', gasto } })}
-      onCompletar={() => completar(item)}
+      onEditar={() => editar(item)}
+      Controle={controles?.Tela}
       onDescartar={() => decidir(item, { decisao: { tipo: 'descartar' } })}
       onDesfazer={() => decidir(item, { feito: null, decisao: { tipo: 'desfazer' } })}
       onTentar={() => sincronizar(false)}
@@ -660,7 +687,7 @@ export function Conversa() {
       conta={racha && dados && (
         <racha.NoCartao
           item={item} dados={dados} semRede={semRede}
-          onDecidir={m => void decidir(item, m)} onEditar={() => completar(item)} onMudou={() => sincronizar(true)}
+          onDecidir={m => void decidir(item, m)} onEditar={() => editar(item)} onMudou={() => sincronizar(true)}
         />
       )}
       onVerNotinha={() => void carregarNotinha()
@@ -729,12 +756,17 @@ export function Conversa() {
         <h1 className="text-2xl font-bold tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
           Din<span style={{ color: 'var(--ok)' }}>Din</span>
         </h1>
-        <Link
+        {/* Sem next/link: ele sozinho pesa 8 kB na abertura */}
+        <a
           href="/painel"
-          prefetch={false}
+          onClick={e => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey) return
+            e.preventDefault()
+            router.push('/painel')
+          }}
           className="flex h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-opacity active:opacity-70"
           style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
-        ><IconePainel />Painel</Link>
+        ><IconePainel />Painel</a>
       </header>
 
       <FaixaAgentes atual={agente} onTrocar={trocar} />
@@ -861,7 +893,7 @@ export function Conversa() {
           dados={dados}
           onFechar={() => setNotinha(null)}
           onConfirmar={gasto => void decidir(aberta, { decisao: { tipo: 'confirmar', gasto } })}
-          onCompletar={() => completar(aberta)}
+          onAjustar={ajuste => void ajustar(aberta, { ajuste })}
           onCorrigir={c => corrigir(aberta, c)}
         />
       )}
