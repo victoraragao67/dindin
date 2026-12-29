@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import type { AgenteId } from '@/lib/agentes/registro'
-import type { DadosCasca } from '@/lib/casca'
+import { CHAVE_ASSINATURAS, type DadosCasca } from '@/lib/casca'
 import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
 import { adiar, buscarMes, confirmar, lerRegistros, mudarModo, ouvirRegistros, pedir, separar, type Quem } from '@/lib/contas/estado'
+import { horaDeRevisar, pareceAssinatura, type Assinatura } from '@/lib/contas/assinaturas'
 import { contaDoTexto, DIA_MAX, interpretarResposta } from '@/lib/contas/resposta'
 import { paraCampo } from '@/lib/notinha'
+import { RevisarAssinaturas } from './assinaturas'
 import { ContasPendentes, ID_PENDENTES } from './cartao-conta'
 import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, Texto, valorValido } from './pecas'
 
@@ -32,6 +34,11 @@ export function responderConta(texto: string, dados: DadosCasca, aba: AgenteId, 
   return ''
 }
 
+/** "Agora não" vale por 7 dias, neste aparelho */
+function adiada(hoje: string) {
+  try { return (localStorage.getItem(CHAVE_ASSINATURAS) ?? '') > hoje } catch { return false }
+}
+
 type Props = {
   dados: DadosCasca
   quem: Quem
@@ -44,6 +51,8 @@ export function Contas({ dados, quem, rascunho, onRascunho }: Props) {
   const [mes, setMes] = useState<MesContas | null>(null)
   const [erro, setErro] = useState<string | null>(null)
   const [tocada, setTocada] = useState<string | null>(null)
+  /** A lista do começo da revisão: quem foi pausada continua à vista */
+  const [revisao, setRevisao] = useState<Assinatura[] | null>(null)
   const pedido = useRef(0)
   const mapa = useSyncExternalStore(ouvirRegistros, lerRegistros, lerRegistros)
   const pendentes = separar(dados.contas ?? [], mapa, quem.hoje).abertas
@@ -56,8 +65,10 @@ export function Contas({ dados, quem, rascunho, onRascunho }: Props) {
       if ('erro' in r) return setErro('Sem internet para ver as próximas contas.')
       setErro(null)
       setMes(r.ok)
+      const lista = r.ok.assinaturas ?? []
+      setRevisao(atual => atual ?? (horaDeRevisar(lista, quem.hoje) && !adiada(quem.hoje) ? lista : null))
     })
-  }, [dados.em])
+  }, [dados.em, quem.hoje])
 
   async function trocarModo(p: Proxima) {
     setTocada(p.id)
@@ -81,6 +92,8 @@ export function Contas({ dados, quem, rascunho, onRascunho }: Props) {
           Nenhuma conta esperando.
         </h2>
       )}
+
+      {revisao && <RevisarAssinaturas lista={revisao} casal={!!dados.parceiro} quem={quem} onFim={() => setRevisao(null)} />}
 
       {mes && (
         <section aria-label="Próximas contas" className="shrink-0 rounded-[22px] border px-[18px] pb-2 pt-3.5" style={CORES}>
@@ -140,6 +153,9 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
   const [deQuem, setDeQuem] = useState<string | null>(null)
   const [modo, setModo] = useState<'perguntar' | 'automatico'>('perguntar')
   const [erro, setErro] = useState<string | null>(null)
+  /** null = ainda não tocou: vale a sugestão pelo nome */
+  const [marcada, setMarcada] = useState<boolean | null>(null)
+  const assinatura = marcada ?? pareceAssinatura(nome)
   const [ocupado, setOcupado] = useState(false)
   const topo = useRef<HTMLFormElement>(null)
   useEffect(() => { topo.current?.scrollIntoView({ block: 'start' }) }, [])
@@ -159,7 +175,7 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
     const r = await pedir({
       acao: 'criar', usuario: quem.usuario, descricao: nome.trim(), dia_do_mes: n, valor_centavos: centavos,
       categoria_id: Number(categoria), pagador_apelido: pessoas.find(p => p.id === pagador)!.apelido,
-      divisao: !deQuem ? '50_50' : deQuem === pagador ? 'so_pagador' : 'so_outro', modo,
+      divisao: !deQuem ? '50_50' : deQuem === pagador ? 'so_pagador' : 'so_outro', modo, assinatura,
     })
     setOcupado(false)
     if ('erro' in r) return setErro(r.erro)
@@ -207,6 +223,14 @@ function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosC
         </>
       )}
       <Escolha nome="No vencimento" atual={modo} onMudar={setModo} opcoes={[['perguntar', 'Pergunte antes'], ['automatico', 'Registre sozinho']]} />
+      <label className="flex min-h-[44px] items-center gap-3 text-base">
+        <input type="checkbox" checked={assinatura} onChange={e => setMarcada(e.target.checked)} className="h-6 w-6 shrink-0" style={{ accentColor: 'var(--acao)' }} />
+        <span>É uma assinatura
+          <span className="block text-sm" style={{ color: 'var(--muted)' }}>
+            A cada 3 meses pergunto se ainda {parceiro ? 'usam' : 'usa'}.{marcada === null && assinatura && ' Desmarque se não for.'}
+          </span>
+        </span>
+      </label>
       {erro && <Erro>{erro}</Erro>}
       <div className="flex flex-wrap gap-2">
         <Escuro submeter desligado={ocupado}>{ocupado ? 'Salvando…' : 'Salvar conta'}</Escuro>

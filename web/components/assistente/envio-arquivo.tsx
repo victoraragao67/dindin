@@ -1,4 +1,5 @@
 import { relogio, type EnvioLocal } from '@/lib/arquivo-local'
+export { enviarArquivo, reduzirFoto } from '@/lib/arquivo-local'
 import { IconeCamera, IconeMicrofone } from './icones'
 
 /** Áudio ou foto na conversa, enquanto não vira cartão. */

@@ -1,4 +1,5 @@
 import type { CategoriaCaptura } from './captura/texto'
+import type { Aprendizado } from './captura/aprender'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao, Pessoa } from './captura/regra'
 import type { ContaPendente } from './contas/agrupar'
@@ -35,6 +36,8 @@ export type DadosCasca = {
   saldo: Divida | null
   /** Esperando resposta. Ausente no que foi guardado por versão anterior do app */
   contas?: ContaPendente[]
+  /** Categorias corrigidas: as do casal e as só desta pessoa */
+  aprendizados?: Aprendizado[]
   /** Quando o servidor respondeu (ISO) */
   em: string
 }
@@ -44,6 +47,8 @@ export type RespostaCasca = { destino: string; dados?: never } | { dados: DadosC
 export const CHAVE_TEMA = 'dindin_tema'
 /** Última escolha entre Do casal e Só meu neste aparelho */
 export const CHAVE_ESCOPO = 'dindin_escopo'
+/** Dia a partir do qual perguntar de novo das assinaturas */
+export const CHAVE_ASSINATURAS = 'dindin_assinaturas'
 
 /** "agora", "há 5 min", "há 2 h", "há 3 dias" */
 export function tempoDesde(iso: string, agora: number): string {

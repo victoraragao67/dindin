@@ -6,7 +6,9 @@ import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
 import { getUser } from '@/lib/supabase/get-user'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { termoDoGasto, veioDoPessoal } from '@/lib/captura/aprender'
 import { sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
+import { buscarParecida, type Parecida } from '@/lib/captura/parecida'
 import { carregarContexto } from '@/lib/captura/processar'
 import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje, somarDias } from '@/lib/captura/texto'
@@ -50,6 +52,8 @@ const RecorrenteSchema = z.object({
   dia_do_mes: z.number().int().min(1).max(28),
   /** Ausente = o padrão do banco (novas perguntam) ou, ao editar, como estava */
   modo: z.enum(['automatico', 'perguntar']).optional(),
+  /** Ausente = como estava */
+  assinatura: z.boolean().optional(),
 })
 
 export type NovoGastoInput   = z.infer<typeof NovoGastoSchema>
@@ -270,7 +274,7 @@ export async function guardarCaptura(
       canal: 'app',
       texto_original: texto,
       escopo,
-      ...porRegra(ctx),
+      ...porRegra({ ...ctx, escopo }),
     }, { onConflict: 'id', ignoreDuplicates: true })
 
   const { data: linha } = error ? { data: null } : await supabase
@@ -311,9 +315,23 @@ export async function ajustarCaptura(id: string, input: AjusteCaptura): Promise<
     if (!pessoa) return { error: 'Usuário não encontrado.' }
   }
 
+  // Passou a ser do casal: a categoria que só esta pessoa ensinou seria uma pista.
+  // Sai no mesmo UPDATE que muda o escopo, para o outro nunca a ver.
+  let categoria: { categoria_id: number | null } | null = null
+  if (parsed.data.escopo === 'casal') {
+    const { data: antes, error: falha } = await supabase.from('capturas')
+      .select('casal_id, criado_por, texto_original, categoria_id, data_compra')
+      .eq('id', id).eq('escopo', 'pessoal').eq('status', 'pendente').maybeSingle()
+    const ctx = antes && await carregarContexto(supabase, antes, antes.data_compra)
+    if (falha || (antes && !ctx)) return { error: 'Erro ao mudar. Tente novamente.' }
+    if (antes && ctx && veioDoPessoal(antes.categoria_id, ctx)) {
+      categoria = { categoria_id: porRegra({ ...ctx, escopo: 'casal' }).categoria_id }
+    }
+  }
+
   const { data, error } = await supabase
     .from('capturas')
-    .update(parsed.data)
+    .update({ ...parsed.data, ...categoria })
     .eq('id', id)
     .eq('status', 'pendente')
     .select('id')
@@ -328,8 +346,87 @@ export async function ajustarCaptura(id: string, input: AjusteCaptura): Promise<
   return { data: { id } }
 }
 
+/** O que foi aprendido agora, para o cartão avisar e a pessoa poder desfazer */
+export type Aprendido = {
+  termo: string
+  categoria: string
+  pessoal: boolean
+  /** Categoria que este termo tinha antes; null = é novo */
+  anterior: number | null
+}
+
+export type ConfirmarResult = { data: { id: string; aprendido?: Aprendido }; error?: never } | { error: string; data?: never }
+
+/**
+ * A pessoa confirmou com outra categoria: da próxima vez já vem certa.
+ * Gasto pessoal ensina só para quem corrigiu. Se falhar, o gasto já está salvo.
+ */
+async function aprenderCategoria(capturaId: string, categoriaId: number, pessoal: boolean): Promise<Aprendido | undefined> {
+  const supabase = createClient()
+  const [user, { data: captura }] = await Promise.all([
+    getUser(),
+    supabase.from('capturas').select('casal_id, texto_original, loja, data_compra').eq('id', capturaId).maybeSingle(),
+  ])
+  if (!user || !captura) return
+  const ctx = await carregarContexto(supabase, { ...captura, criado_por: user.id }, captura.data_compra)
+  const termo = ctx && termoDoGasto({ texto: captura.texto_original, loja: captura.loja }, ctx)
+  const categoria = ctx?.categorias.find(c => c.id === categoriaId)?.nome
+  if (!termo || !categoria) return
+
+  const anterior = ctx.aprendizados?.find(a => a.termo === termo && a.pessoal === pessoal)?.categoria_id ?? null
+  if (anterior === categoriaId) return
+  const { error } = await supabase.rpc('aprender_categoria', {
+    p_casal_id: captura.casal_id, p_termo: termo, p_categoria_id: categoriaId, p_pessoal: pessoal,
+  })
+  if (error) {
+    // Só o código: o termo pode ser de um gasto pessoal
+    console.error('[aprender]', error.code)
+    return
+  }
+  return { termo, categoria, pessoal, anterior }
+}
+
+const EsquecerSchema = z.object({
+  termo: z.string().min(3).max(60),
+  pessoal: z.boolean(),
+  anterior: z.number().int().positive().nullable(),
+})
+
+/** "Desfazer" do aviso: volta a categoria de antes, ou esquece o termo. */
+export async function esquecerCategoria(input: z.infer<typeof EsquecerSchema>): Promise<ActionResult> {
+  const parsed = EsquecerSchema.safeParse(input)
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!parsed.success || !user || !casal.casalId) return { error: 'Pedido inválido.' }
+  const { termo, pessoal, anterior } = parsed.data
+
+  const supabase = createClient()
+  const apagar = supabase.from('aprendizados').delete().eq('casal_id', casal.casalId).eq('termo', termo)
+  const { error } = anterior !== null
+    ? await supabase.rpc('aprender_categoria', { p_casal_id: casal.casalId, p_termo: termo, p_categoria_id: anterior, p_pessoal: pessoal })
+    : await (pessoal ? apagar.eq('user_id', user.id) : apagar.is('user_id', null))
+  if (error) {
+    console.error('[esquecerCategoria]', error.code)
+    return { error: 'Não consegui desfazer. Tente de novo.' }
+  }
+  revalidatePath('/config/categorias')
+  return { data: { id: termo } }
+}
+
+/** Configurações → Categorias → "O que eu aprendi". A RLS só alcança os do casal e os próprios. */
+export async function apagarAprendizado(id: string): Promise<ActionResult> {
+  const { data, error } = await createClient().from('aprendizados').delete().eq('id', id).select('id')
+  if (error || !data.length) {
+    if (error) console.error('[apagarAprendizado]', error.code)
+    return { error: 'Não consegui apagar. Tente de novo.' }
+  }
+  revalidatePath('/config/categorias')
+  return { data: { id } }
+}
+
 /** Gasto pessoal: vai para gastos_pessoais, que só o dono lê. Nada do casal muda. */
-export async function confirmarCapturaPessoal(id: string, input: z.input<typeof GastoPessoalSchema>): Promise<ActionResult> {
+export async function confirmarCapturaPessoal(
+  id: string, input: z.input<typeof GastoPessoalSchema>, opcoes: { corrigiu?: boolean } = {},
+): Promise<ConfirmarResult> {
   const parsed = GastoPessoalSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
   const g = parsed.data
@@ -349,7 +446,8 @@ export async function confirmarCapturaPessoal(id: string, input: z.input<typeof 
     console.error('[confirmarCapturaPessoal]', error.code)
     return { error: 'Erro ao confirmar gasto. Tente novamente.' }
   }
-  return { data: { id: data as string } }
+  const aprendido = opcoes.corrigiu ? await aprenderCategoria(id, g.categoria_id, true).catch(() => undefined) : undefined
+  return { data: { id: data as string, aprendido } }
 }
 
 /** "Desfazer" do cartão: cancela o gasto que a captura gerou. Repetir não muda nada. */
@@ -435,7 +533,16 @@ export async function corrigirNotinha(id: string, input: Correcao): Promise<Acti
   return { data: { id } }
 }
 
-export async function confirmarCaptura(id: string, input: NovoGastoInput): Promise<ActionResult> {
+export type OpcoesConfirmar = {
+  /** false = pergunta antes se já houver compra igual no casal */
+  mesmoAssim: boolean
+  /** A pessoa trocou a categoria sugerida */
+  corrigiu?: boolean
+}
+
+export async function confirmarCaptura(
+  id: string, input: NovoGastoInput, { mesmoAssim, corrigiu }: OpcoesConfirmar,
+): Promise<(ConfirmarResult & { parecida?: never }) | { parecida: Parecida; data?: never; error?: never }> {
   const parsed = NovoGastoSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
   const g = parsed.data
@@ -450,14 +557,28 @@ export async function confirmarCaptura(id: string, input: NovoGastoInput): Promi
   const pagadorId = await resolverPagadorId(g.pagador_apelido)
   if (!pagadorId) return { error: 'Usuário não encontrado.' }
 
-  // RPC atômica: cria o gasto e fecha a captura juntos (sem gasto em dobro)
   const supabase = createClient()
+  const dataCompra = g.data_compra ?? todayBRTStr()
+  if (!mesmoAssim) {
+    // Só enquanto espera: se a resposta anterior se perdeu, a compra igual seria ela mesma
+    const [user, { data: captura }] = await Promise.all([
+      getUser(),
+      supabase.from('capturas').select('tipo, captura_itens(id)').eq('id', id).eq('escopo', 'casal').eq('status', 'pendente').maybeSingle(),
+    ])
+    const parecida = user && captura && await buscarParecida(supabase, {
+      casalId: casal.casalId, eu: user.id, capturaId: id, valor_centavos: g.valor_total_centavos,
+      categoria_id: g.categoria_id, data_compra: dataCompra, notinha: captura.captura_itens.length > 0,
+    })
+    if (parecida) return { parecida }
+  }
+
+  // RPC atômica: cria o gasto e fecha a captura juntos (sem gasto em dobro)
   const { data, error } = await supabase.rpc('confirmar_captura', {
     p_captura_id: id,
     p_valor_centavos: g.valor_total_centavos,
     p_categoria_id: g.categoria_id,
     p_pagador_id: pagadorId,
-    p_data_compra: g.data_compra ?? todayBRTStr(),
+    p_data_compra: dataCompra,
     p_descricao: g.descricao,
     p_parcelas: g.parcelas,
     p_divisao: g.divisao,
@@ -475,7 +596,51 @@ export async function confirmarCaptura(id: string, input: NovoGastoInput): Promi
 
   revalidatePath('/painel')
   revalidatePath('/gastos')
-  return { data: { id: data as string } }
+  const aprendido = corrigiu ? await aprenderCategoria(id, g.categoria_id, false).catch(() => undefined) : undefined
+  return { data: { id: data as string, aprendido } }
+}
+
+/**
+ * Notinha de uma compra que já estava anotada: os itens vão para a anotação
+ * que gerou o gasto, e esta é descartada. O valor registrado não muda.
+ */
+export async function juntarNotinha(id: string, alvo: string): Promise<ActionResult> {
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const supabase = createClient()
+  const { data: destino, error: falha } = await supabase.from('capturas')
+    .select('id, loja, captura_itens(id), expenses(cancelado)')
+    .eq('id', alvo).eq('casal_id', casal.casalId).eq('escopo', 'casal').eq('status', 'confirmada').maybeSingle()
+  if (falha) {
+    console.error('[juntarNotinha]', falha.code)
+    return { error: 'Não consegui juntar. Tente de novo.' }
+  }
+  const gasto = destino && ([] as { cancelado: boolean }[]).concat(destino.expenses ?? [])[0]
+  if (!destino || destino.captura_itens.length > 0 || !gasto || gasto.cancelado) {
+    return { error: 'O outro gasto mudou. Confira de novo.' }
+  }
+
+  // Descarta primeiro: quem conseguir fechar a captura é o único a mover os itens
+  const { data, error } = await supabase.from('capturas')
+    .update({ status: 'descartada', resolvido_em: new Date().toISOString() })
+    .eq('id', id).eq('casal_id', casal.casalId).eq('escopo', 'casal').eq('status', 'pendente').select('loja')
+  if (error || !data.length) {
+    if (error) console.error('[juntarNotinha]', error.code)
+    return { error: error ? 'Não consegui juntar. Tente de novo.' : 'Esta anotação já foi resolvida.' }
+  }
+
+  // captura_itens não tem policy de escrita: a sessão já conferiu as duas capturas
+  const { error: itens } = await createAdminClient().from('captura_itens').update({ captura_id: alvo }).eq('captura_id', id)
+  if (itens) {
+    console.error('[juntarNotinha] itens:', itens.code)
+    await supabase.from('capturas').update({ status: 'pendente', resolvido_em: null }).eq('id', id).eq('status', 'descartada')
+    return { error: 'Não consegui juntar. Tente de novo.' }
+  }
+  if (!destino.loja && data[0].loja) await supabase.from('capturas').update({ loja: data[0].loja }).eq('id', alvo)
+
+  revalidatePath('/painel')
+  return { data: { id: alvo } }
 }
 
 export async function descartarCaptura(id: string): Promise<ActionResult> {
@@ -531,11 +696,14 @@ export async function gerarTokenAtalho(): Promise<{ token: string; error?: never
 
 // ── Recorrentes ───────────────────────────────────────────────
 
+/** `assinatura` é da migração 055: sem ela, a conta é salva sem a marca */
+const semColuna = (erro: { code?: string } | null) => erro?.code === 'PGRST204'
+
 export async function criarRecorrente(input: RecorrenteInput): Promise<ActionResult> {
   const parsed = RecorrenteSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
 
-  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo } = parsed.data
+  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo, assinatura } = parsed.data
 
   if (divisao === 'customizada' && split_pagador_pct === null) {
     return { error: 'Informe o percentual para divisão customizada' }
@@ -548,7 +716,7 @@ export async function criarRecorrente(input: RecorrenteInput): Promise<ActionRes
   if (!pagadorId) return { error: 'Usuário não encontrado.' }
 
   const supabase = createClient()
-  const { data, error } = await supabase
+  const inserir = (marca: { assinatura?: boolean }) => supabase
     .from('recurring_templates')
     .insert({
       pagador_id: pagadorId,
@@ -559,13 +727,17 @@ export async function criarRecorrente(input: RecorrenteInput): Promise<ActionRes
       split_pagador_pct: divisao === 'customizada' ? split_pagador_pct : null,
       dia_do_mes,
       ...(modo && { modo }),
+      ...marca,
       casal_id: casal.casalId,
     })
     .select('id')
     .single()
 
-  if (error) {
-    console.error('[criarRecorrente]', error.message)
+  let { data, error } = await inserir({ assinatura })
+  if (semColuna(error)) ({ data, error } = await inserir({}))
+
+  if (error || !data) {
+    console.error('[criarRecorrente]', error?.message)
     return { error: 'Erro ao salvar recorrente. Tente novamente.' }
   }
 
@@ -577,13 +749,13 @@ export async function editarRecorrente(id: string, input: RecorrenteInput): Prom
   const parsed = RecorrenteSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
 
-  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo } = parsed.data
+  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo, assinatura } = parsed.data
 
   const pagadorId = await resolverPagadorId(pagador_apelido)
   if (!pagadorId) return { error: 'Usuário não encontrado.' }
 
   const supabase = createClient()
-  const { error } = await supabase
+  const salvar = (marca: { assinatura?: boolean }) => supabase
     .from('recurring_templates')
     .update({
       pagador_id: pagadorId,
@@ -594,8 +766,12 @@ export async function editarRecorrente(id: string, input: RecorrenteInput): Prom
       split_pagador_pct: divisao === 'customizada' ? split_pagador_pct : null,
       dia_do_mes,
       ...(modo && { modo }),
+      ...marca,
     })
     .eq('id', id)
+
+  let { error } = await salvar({ assinatura })
+  if (semColuna(error)) ({ error } = await salvar({}))
 
   if (error) {
     console.error('[editarRecorrente]', error.message)
@@ -1269,4 +1445,31 @@ export async function mudarModoConta(input: z.infer<typeof ModoContaSchema>): Pr
   if (!data.length) return { error: 'Esta conta foi removida.' }
   revalidarContas()
   return { data: { id: template_id } }
+}
+
+// ── Assinaturas ───────────────────────────────────────────────
+
+const PausarSchema = z.object({ id: z.string().uuid(), ativo: z.boolean() })
+
+/** "Não usamos mais": o DinDin para de registrar. Não cancela nada no serviço. */
+export async function pausarAssinatura(input: z.infer<typeof PausarSchema>): Promise<ActionResult> {
+  const parsed = PausarSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Assinatura inválida.' }
+  const { id, ativo } = parsed.data
+  const { data, error } = await createClient().from('recurring_templates')
+    .update({ ativo }).eq('id', id).eq('assinatura', true).select('id')
+  if (error) throw new Error(`[pausarAssinatura] ${error.code}`)
+  if (!data.length) return { error: 'Esta conta foi removida.' }
+  revalidarContas()
+  return { data: { id } }
+}
+
+/** Terminou a revisão: vale para todas, e a próxima é em 90 dias. */
+export async function concluirRevisao(): Promise<ActionResult> {
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+  const { error } = await createClient().from('recurring_templates')
+    .update({ revisada_em: todayBRTStr() }).eq('casal_id', casal.casalId).eq('assinatura', true)
+  if (error) throw new Error(`[concluirRevisao] ${error.code}`)
+  return { data: { id: casal.casalId } }
 }

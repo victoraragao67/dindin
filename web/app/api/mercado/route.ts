@@ -82,8 +82,8 @@ async function buscar(eu: string, desde: string | null): Promise<RespostaLista> 
     supabase.from('v_itens_de_sempre').select('chave, nome, grupo, ultima_compra, intervalo_dias')
       .eq('casal_id', casal.casalId).not('intervalo_dias', 'is', null),
     // Só do espaço do casal: o preço de uma compra pessoal contaria sobre ela
-    supabase.from('capturas').select('data_compra, captura_itens(nome_padrao, quantidade, unidade, valor_centavos)')
-      .eq('casal_id', casal.casalId).eq('escopo', 'casal').eq('status', 'confirmada').eq('tipo', 'foto')
+    supabase.from('capturas').select('data_compra, captura_itens!inner(nome_padrao, quantidade, unidade, valor_centavos)')
+      .eq('casal_id', casal.casalId).eq('escopo', 'casal').eq('status', 'confirmada')
       .order('data_compra', { ascending: false }).limit(NOTINHAS),
   ])
   ;[itens, deSempre, notas].forEach(falhou)

@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatCurrency } from '@/lib/money'
 import { todayBRTStr } from '@/lib/date'
-import { criarGasto, atualizarGasto, confirmarCaptura, confirmarCapturaPessoal, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
+import { criarGasto, atualizarGasto, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
 import type { NovoGastoInput, RecorrenteInput } from '@/app/(app)/actions'
+import { pareceAssinatura } from '@/lib/contas/assinaturas'
 import { useCategorias } from '@/lib/hooks/use-categorias'
 import type { Categoria } from '@/lib/hooks/use-categorias'
 
@@ -40,6 +41,8 @@ type Props = {
   editando?: RecorrenteInitial    // edição de recorrente
   editandoGasto?: GastoInitial    // edição de gasto
   captura?: CapturaInitial        // revisão de captura (confirma, não recria)
+  /** Quem abriu confirma a captura: pode haver compra igual. Devolve o erro, se houver */
+  onCaptura?: (gasto: NovoGastoInput) => Promise<string | null>
   /** Categorias pré-carregadas do servidor — evita fetch client-side */
   categorias?: Categoria[]
 }
@@ -61,7 +64,7 @@ function labelForDate(dateStr: string): string {
   return `${d}/${m}/${y}`
 }
 
-export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSuccess, modo = 'gasto', editando, editandoGasto, captura, categorias: categoriasProp }: Props) {
+export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSuccess, modo = 'gasto', editando, editandoGasto, captura, onCaptura, categorias: categoriasProp }: Props) {
   const inputRef  = useRef<HTMLInputElement>(null)
   const dateRef   = useRef<HTMLInputElement>(null)
   const isRecorrente = modo === 'recorrente'
@@ -80,6 +83,8 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
   // ── Recorrente ──────────────────────────────────────────────
   const [diaDoMes, setDiaDoMes]       = useState(1)
   const [aoVencer, setAoVencer]       = useState<'perguntar' | 'automatico'>('perguntar')
+  /** null = ainda não tocou: vale a sugestão pelo nome */
+  const [assinatura, setAssinatura]   = useState<boolean | null>(null)
   const [descricaoMain, setDescricaoMain] = useState('')   // obrigatória p/ recorrente
 
   // ── Avançado (gastos) ───────────────────────────────────────
@@ -113,6 +118,8 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
 
   const valorPorParcela = parcelas > 1 ? Math.floor(centavos / parcelas) : centavos
   const previewParcelas = parcelas > 1 ? `${parcelas}x de ${formatCurrency(valorPorParcela)}` : 'à vista'
+  const sugerida = pareceAssinatura(descricaoMain)
+  const ehAssinatura = assinatura ?? sugerida
   const outraApelido: string = apelidos.find(a => a !== pagador) ?? apelidos[0]
 
   // ── Reset / preencher ao abrir ──────────────────────────────
@@ -133,6 +140,8 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         }
         setDiaDoMes(editando.dia_do_mes)
         setAoVencer(editando.modo ?? 'perguntar')
+        // Já cadastrada: quem marca é a pessoa
+        setAssinatura(editando.assinatura ?? false)
       } else if (editandoGasto) {
         setRawDigits(String(editandoGasto.valor_total_centavos))
         setCategoriaId(editandoGasto.categoria_id)
@@ -170,6 +179,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
       setDescricaoMain('')
       setDiaDoMes(1)
       setAoVencer('perguntar')
+      setAssinatura(null)
       setAvancadoOpen(false)
       setParcelas(1)
       setDivisao('50_50')
@@ -263,6 +273,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         split_pagador_pct: divisao === 'customizada' ? splitPct : null,
         dia_do_mes: diaDoMes,
         modo: aoVencer,
+        assinatura: ehAssinatura,
       }
       result = editando
         ? await editarRecorrente(editando.id, payload)
@@ -278,11 +289,12 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         data_compra: dataCompra,
         descricao: descricao.trim() || null,
       }
-      result = captura?.pessoal
-        ? await confirmarCapturaPessoal(captura.id, gastoPayload)
-        : captura
-        ? await confirmarCaptura(captura.id, gastoPayload)
-        : editandoGasto
+      if (captura && onCaptura) {
+        const erro = await onCaptura(gastoPayload).catch(() => 'Sem conexão. Tente de novo.')
+        if (erro) { setSaving(false); setError(erro) } else onClose()
+        return
+      }
+      result = editandoGasto
         ? await atualizarGasto(editandoGasto.id, gastoPayload)
         : await criarGasto(gastoPayload)
     }
@@ -301,7 +313,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         : divisao === 'so_outro'   ? `só ${outroAp}`
         : `${splitPct}/${100 - splitPct}`
       const parcelasLabel = parcelas > 1 ? ` · ${parcelas}x` : ''
-      onSuccess(`✅ ${displayValue} — ${cat?.emoji} ${cat?.nome}${parcelasLabel} · ${captura?.pessoal ? 'só meu' : divisaoLabel}`)
+      onSuccess(`✅ ${displayValue} — ${cat?.emoji} ${cat?.nome}${parcelasLabel} · ${divisaoLabel}`)
     }
     onClose()
   }
@@ -509,6 +521,22 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
                   }}
                 />
               </div>
+
+              <label className="flex min-h-[44px] items-center gap-3 text-sm" style={{ color: 'var(--ink)' }}>
+                <input
+                  type="checkbox"
+                  checked={ehAssinatura}
+                  onChange={e => setAssinatura(e.target.checked)}
+                  className="h-5 w-5 shrink-0"
+                  style={{ accentColor: 'var(--sage)' }}
+                />
+                <span>É uma assinatura
+                  <span className="block text-xs" style={{ color: 'var(--muted)' }}>
+                    {!sugerida ? 'A cada 3 meses pergunto se ainda usam.'
+                      : ehAssinatura ? 'A cada 3 meses pergunto se ainda usam. Desmarque se não for.' : 'Parece uma pelo nome. Marque se for.'}
+                  </span>
+                </span>
+              </label>
             </>
           )}
 

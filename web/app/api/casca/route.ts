@@ -2,7 +2,8 @@ import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { destinoDoCasal, getCasal } from '@/lib/supabase/get-casal'
 import { calcularSaldo } from '@/lib/saldo'
-import { COLUNAS_CONTA, semContas } from '@/lib/contas/pendentes'
+import { COLUNAS_CONTA, semTabela } from '@/lib/contas/pendentes'
+import { lerAprendizados } from '@/lib/captura/aprendizados'
 import { ehAdmin } from '@/lib/admin/check-admin'
 import type { ContaPendente } from '@/lib/contas/agrupar'
 import type { RespostaCasca } from '@/lib/casca'
@@ -27,7 +28,7 @@ export async function GET() {
   if (destino) return responder({ destino })
 
   const supabase = createClient()
-  const [pessoas, categorias, pendentes, saldo, fixas, contas] = await Promise.all([
+  const [pessoas, categorias, pendentes, saldo, fixas, contas, aprendizados] = await Promise.all([
     supabase.from('users').select('id, apelido, tema, email'),
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
     // A RLS já deixa de fora as pessoais do outro
@@ -38,12 +39,13 @@ export async function GET() {
     supabase.from('v_saldo_atual').select('devedor_id, credor_id, valor_centavos'),
     supabase.from('v_recurring_imbalance').select('apelido, saldo_liquido_centavos'),
     supabase.from('v_contas_pendentes').select(COLUNAS_CONTA).eq('casal_id', casal.casalId!),
+    lerAprendizados(supabase, casal.casalId!, user.id),
   ])
 
   // Resposta pela metade apagaria dados bons guardados no aparelho
-  const falha = [pessoas, categorias, pendentes, saldo, fixas, contas].find(r => r.error && !(r === contas && semContas(r.error)))?.error
-  if (falha) {
-    console.error('[api/casca]', falha.message)
+  const falha = [pessoas, categorias, pendentes, saldo, fixas, contas].find(r => r.error && !(r === contas && semTabela(r.error)))?.error
+  if (falha || !aprendizados) {
+    console.error('[api/casca]', falha?.message ?? 'aprendizados')
     return Response.json({ erro: 'dados' }, { status: 503 })
   }
 
@@ -61,6 +63,7 @@ export async function GET() {
       })),
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
       contas:     (contas.data ?? []) as unknown as ContaPendente[],
+      aprendizados,
       em:         new Date().toISOString(),
     },
   })

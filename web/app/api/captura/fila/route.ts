@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import {
-  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, corrigirNotinha, desfazerCaptura, descartarCaptura, guardarCaptura,
+  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, corrigirNotinha, desfazerCaptura, descartarCaptura, esquecerCategoria, guardarCaptura, juntarNotinha,
   type NovoGastoInput,
 } from '@/app/(app)/actions'
 import type { Correcao } from '@/lib/notinha'
@@ -28,9 +28,17 @@ const Corpo = z.discriminatedUnion('acao', [
     valor_centavos: z.number().optional(), pagador_id: z.string().optional(),
   }),
   // `gasto` é validado pela action
-  z.object({ acao: z.literal('confirmar'), ...base, escopo: escopo.default('casal'), gasto: z.custom<NovoGastoInput>(v => typeof v === 'object' && v !== null) }),
+  z.object({
+    acao: z.literal('confirmar'), ...base, escopo: escopo.default('casal'), gasto: z.custom<NovoGastoInput>(v => typeof v === 'object' && v !== null),
+    // Ausente = versão anterior do app, que não sabe mostrar a pergunta
+    mesmo_assim: z.boolean().default(true),
+    corrigiu: z.boolean().default(false),
+  }),
   z.object({ acao: z.literal('descartar'), ...base }),
   z.object({ acao: z.literal('desfazer'), ...base }),
+  z.object({ acao: z.literal('juntar'), ...base, alvo: z.string().uuid() }),
+  // O resto é validado pela action
+  z.object({ acao: z.literal('esquecer'), ...base }).passthrough(),
   // `notinha` também é validada pela action
   z.object({ acao: z.literal('corrigir'), ...base, notinha: z.custom<Correcao>(v => typeof v === 'object' && v !== null) }),
 ])
@@ -65,16 +73,25 @@ export async function POST(request: Request) {
       : Response.json({ status: 'pendente' })
   }
 
+  if (pedido.acao === 'esquecer') {
+    const r = await esquecerCategoria(pedido as unknown as Parameters<typeof esquecerCategoria>[0])
+    return r.error !== undefined ? Response.json({ erro: r.error }, { status: 422 }) : Response.json({ ok: true })
+  }
+
   const r = pedido.acao === 'ajustar'
     ? await ajustarCaptura(pedido.id, {
         escopo: pedido.escopo, valor_centavos: pedido.valor_centavos, pagador_id: pedido.pagador_id,
       })
     : pedido.acao === 'descartar' ? await descartarCaptura(pedido.id)
-    : pedido.escopo === 'pessoal' ? await confirmarCapturaPessoal(pedido.id, pedido.gasto)
-    : await confirmarCaptura(pedido.id, pedido.gasto)
+    : pedido.acao === 'juntar' ? await juntarNotinha(pedido.id, pedido.alvo)
+    : pedido.escopo === 'pessoal' ? await confirmarCapturaPessoal(pedido.id, pedido.gasto, { corrigiu: pedido.corrigiu })
+    : await confirmarCaptura(pedido.id, pedido.gasto, { mesmoAssim: pedido.mesmo_assim, corrigiu: pedido.corrigiu })
+  // Já existe uma compra igual do casal: nada foi registrado, e a pessoa decide
+  if ('parecida' in r && r.parecida) return Response.json({ status: 'parecida', com: r.parecida })
   if (r.error === undefined) {
     return Response.json({
-      status: { ajustar: 'pendente', confirmar: 'confirmada', descartar: 'descartada' }[pedido.acao],
+      status: { ajustar: 'pendente', confirmar: 'confirmada', descartar: 'descartada', juntar: 'descartada' }[pedido.acao],
+      ...(r.data && 'aprendido' in r.data && { aprendido: r.data.aprendido }),
     })
   }
 

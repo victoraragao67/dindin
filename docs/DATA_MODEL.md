@@ -154,6 +154,13 @@ Só guarda exceções de uma recorrente num mês: "não teve este mês" (`pulada
 
 `v_contas_pendentes` lista o que venceu neste mês e no anterior sem resposta. Confirmar passa por `confirmar_conta` e adiar ou pular, por `adiar_conta`. `supabase/functions/recurring-cron/pendencias.ts` repete as regras da view: mudar as duas juntas.
 
+### `aprendizados` (migration 055)
+Categoria corrigida ao confirmar: `termo` → `categoria_id`. `user_id` nulo vale para o casal; preenchido, só para quem corrigiu um gasto "Só meu", e o outro nunca lê. Entra por `aprender_categoria` (a última correção vale). Ordem ao ler um gasto: nome da categoria no texto, aprendizado pessoal (só em gasto pessoal), aprendizado do casal, aliases, IA. As regras do termo ficam em `web/lib/captura/aprender.ts`.
+
+`recurring_templates.assinatura` marca o que entra na revisão a cada 90 dias da aba Contas; `revisada_em` guarda a última.
+
+**Itens juntados:** uma notinha que repete um gasto já anotado é descartada e os seus `captura_itens` passam para a captura que gerou esse gasto. Por isso uma captura com itens nem sempre tem `tipo = 'foto'`.
+
 ### `lista_itens` (migration 051)
 
 Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprado`, ou `removido`. Um só item aberto por `chave` (nome sem acento, em minúsculas) em cada casal. Entra por `adicionar_item_lista` (não duplica) e sai por `fechar_compra`, que recusa notinha pessoal ou descartada. Autor e casal não mudam. No aparelho, a lista é uma cópia que sobe quando há internet; vale a última mudança.

@@ -58,7 +58,7 @@ export function sinalDeEscopo(
   return sugerePessoal(t, praParceiro(apelidoParceiro)) ? { escopo: 'pessoal', duvida: true } : null
 }
 
-const SEM_ASSUNTO = new Set((
+export const SEM_ASSUNTO = new Set((
   'e o a os as um uma no na nos nas de do da dos das em com por pra para pro mais tambem la aqui '
   + 'r reais real conto contos pila mil centavos foi foram deu custou sao total x vezes parcelas '
   + 'esse essa esses essas este esta estes estas isso isto aquele aquela ultimo ultima tudo todos todas ambos dois duas '

@@ -2,9 +2,11 @@
 
 import { useCallback, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { confirmarCaptura, descartarCaptura } from '@/app/(app)/actions'
+import { confirmarCaptura, descartarCaptura, juntarNotinha, type NovoGastoInput } from '@/app/(app)/actions'
 import { NovoGastoModal, type CapturaInitial, type Categoria } from '@/components/novo-gasto-modal'
+import { PerguntaParecida, type Repetida } from '@/components/pergunta-parecida'
 import { Toast } from '@/components/toast'
+import { textoAprendido } from '@/lib/captura/aprender'
 import { parcelasDoTexto } from '@/lib/captura/texto'
 import { formatDate } from '@/lib/date'
 import { formatCurrency } from '@/lib/money'
@@ -37,6 +39,7 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
   const [ocupada, setOcupada]       = useState<string | null>(null)
   const [descartando, setDescartando] = useState<string | null>(null)
   const [verTodas, setVerTodas]     = useState(false)
+  const [repetida, setRepetida]     = useState<({ id: string } & Repetida) | null>(null)
   const [toast, setToast]           = useState<string | null>(null)
   const dismissToast = useCallback(() => setToast(null), [])
 
@@ -70,6 +73,32 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
     }
     setOcupada(null)
     setDescartando(null)
+  }
+
+  /** Registra, ou mostra a pergunta se já houver compra igual. Devolve o erro. */
+  async function confirmar(id: string, gasto: NovoGastoInput, corrigiu: boolean, mesmoAssim = false): Promise<string | null> {
+    const r = await confirmarCaptura(id, gasto, { mesmoAssim, corrigiu })
+    if (r.parecida) { setRepetida({ id, com: r.parecida, gasto, corrigiu }); return null }
+    if (r.error !== undefined) return r.error
+    const cat = categorias.find(c => c.id === gasto.categoria_id)
+    concluir([
+      `✅ ${formatCurrency(gasto.valor_total_centavos)} — ${cat?.emoji} ${cat?.nome}.`,
+      r.data?.aprendido && textoAprendido(r.data.aprendido),
+    ].filter(Boolean).join(' '))
+    return null
+  }
+
+  async function tocar(id: string, gasto: NovoGastoInput, corrigiu: boolean, mesmoAssim: boolean) {
+    if (ocupada) return
+    setOcupada(id)
+    try {
+      const erro = await confirmar(id, gasto, corrigiu, mesmoAssim)
+      if (erro) concluir(erro)
+      if (mesmoAssim) setRepetida(null)
+    } catch {
+      setToast('Sem conexão. Tente de novo.')
+    }
+    setOcupada(null)
   }
 
   const n = capturas.length
@@ -111,7 +140,17 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
                     {c.autor_apelido && c.autor_apelido !== currentApelido && ` · anotado por ${c.autor_apelido}`}
                   </p>
 
-                  {descartando === c.id ? (
+                  {repetida?.id === c.id ? (
+                    <div className="mt-2" style={{ color: 'var(--ink)' }}>
+                      <PerguntaParecida
+                        com={repetida.com}
+                        ocupado={travado}
+                        onMesma={() => void executar(c.id, () => descartarCaptura(c.id), 'Era a mesma compra. Não registrei de novo.').then(() => setRepetida(null))}
+                        onJuntar={alvo => void executar(c.id, () => juntarNotinha(c.id, alvo), 'Juntei os itens ao gasto que já estava anotado.').then(() => setRepetida(null))}
+                        onDuas={() => void tocar(c.id, repetida.gasto, repetida.corrigiu, true)}
+                      />
+                    </div>
+                  ) : descartando === c.id ? (
                     <div className="flex items-center gap-2 mt-2">
                       <span className="flex-1 text-xs" style={{ color: 'var(--ink)' }}>Descartar esta anotação?</span>
                       <Botao onClick={() => setDescartando(null)} disabled={travado}>Não</Botao>
@@ -129,20 +168,16 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
                             largo
                             cor="var(--sage)"
                             disabled={travado}
-                            onClick={() => executar(
-                              c.id,
-                              () => confirmarCaptura(c.id, {
-                                valor_total_centavos: c.valor_centavos!,
-                                categoria_id: cat!.id,
-                                pagador_apelido: c.pagador_apelido!,
-                                parcelas: 1,
-                                divisao: '50_50',
-                                split_pagador_pct: null,
-                                data_compra: c.data_compra,
-                                descricao: c.descricao,
-                              }),
-                              `✅ ${formatCurrency(c.valor_centavos!)} — ${cat!.emoji} ${cat!.nome} · 50/50`,
-                            )}
+                            onClick={() => void tocar(c.id, {
+                              valor_total_centavos: c.valor_centavos!,
+                              categoria_id: cat!.id,
+                              pagador_apelido: c.pagador_apelido!,
+                              parcelas: 1,
+                              divisao: '50_50',
+                              split_pagador_pct: null,
+                              data_compra: c.data_compra,
+                              descricao: c.descricao,
+                            }, false, false)}
                           >{ocupada === c.id ? 'Confirmando…' : 'Confirmar 50/50'}</Botao>
                           <Botao onClick={() => completar(c)} disabled={travado}>Editar</Botao>
                         </>
@@ -175,6 +210,7 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
         currentApelido={currentApelido}
         apelidos={apelidos}
         onSuccess={concluir}
+        onCaptura={async g => (revisando ? confirmar(revisando.id, g, g.categoria_id !== revisando.categoria_id) : null)}
         captura={revisando ?? undefined}
         categorias={categorias}
       />

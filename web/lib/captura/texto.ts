@@ -25,7 +25,7 @@ function escaparRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function contemPalavra(textoNorm: string, palavra: string): boolean {
+export function contemPalavra(textoNorm: string, palavra: string): boolean {
   const p = escaparRegex(normalizar(palavra).trim())
   if (!p) return false
   return new RegExp(`(^|[^a-z0-9])${p}(?![a-z0-9])`).test(textoNorm)

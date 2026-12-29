@@ -19,6 +19,7 @@ type Template = {
   split_pagador_pct: number | null
   dia_do_mes: number
   modo: 'automatico' | 'perguntar'
+  assinatura: boolean
   ativo: boolean
 }
 
@@ -56,6 +57,7 @@ export function ListaRecorrentes({ templates, currentApelido, apelidos, categori
       split_pagador_pct: t.split_pagador_pct,
       dia_do_mes: t.dia_do_mes,
       modo: t.modo,
+      assinatura: t.assinatura,
     })
     setModalOpen(true)
     setExpandedId(null)

@@ -87,7 +87,5 @@ export async function enviarArquivo(
   return { falha: 'recusado', erro: r?.erro ?? 'Não consegui ler agora. Tente de novo ou digite.', tentar: r?.tentar ?? true }
 }
 
-export const podeGravar = () => typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
-
 /** 72 → "1:12" */
 export const relogio = (segundos: number) => `${Math.floor(segundos / 60)}:${String(Math.floor(segundos % 60)).padStart(2, '0')}`

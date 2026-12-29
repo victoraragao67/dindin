@@ -448,6 +448,8 @@ export function ConferirCompra({ item, usuario, data, onFim, onDepois }: {
   const caixa = useRef<HTMLDialogElement>(null)
   const [c, setC] = useState<Conferencia | null>(null)
   const nota = useRef(item.itens.map(i => i.nome_padrao))
+  // Compra que o outro já tinha anotado: a notinha é a dele, se os itens foram juntados
+  const captura = item.feito === 'confirmada' ? item.id : item.decisao?.tipo === 'juntar' ? item.decisao.alvo : null
   const acabou = useRef(onFim)
   acabou.current = onFim
 
@@ -469,7 +471,7 @@ export function ConferirCompra({ item, usuario, data, onFim, onDepois }: {
       const res = await fetch('/api/mercado/pares', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ captura_id: item.id, ids: itens.slice(0, 100).map(i => i.id) }),
+        body: JSON.stringify({ captura_id: captura ?? item.id, ids: itens.slice(0, 100).map(i => i.id) }),
         signal: AbortSignal.timeout?.(20_000),
       }).catch(() => null)
       const r: { pares?: Par[] } | null = res?.ok ? await res.json().catch(() => null) : null
@@ -477,7 +479,7 @@ export function ConferirCompra({ item, usuario, data, onFim, onDepois }: {
       if (vivo && r?.pares?.length) setC(x => x && { ...x, daIA: r.pares! })
     })().catch(err => console.error('[mercado] conferir:', err))
     return () => { vivo = false; d?.close() }
-  }, [item.id, usuario])
+  }, [captura, item.id, usuario])
 
   const explicar = (i: ItemLista): string => {
     const par = c!.pares.find(p => p.id === i.id)
@@ -539,7 +541,7 @@ export function ConferirCompra({ item, usuario, data, onFim, onDepois }: {
             type="button"
             disabled={!c}
             onClick={() => {
-              void fechar(usuario, Array.from(c!.tirar), data, item.id)
+              void fechar(usuario, Array.from(c!.tirar), data, captura)
                 .then(() => { void sincronizarLista(usuario, 'nada').catch(() => {}); onFim() })
                 .catch(err => console.error('[mercado] fechar:', err))
             }}

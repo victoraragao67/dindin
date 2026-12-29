@@ -22,9 +22,9 @@ function banco(linha: Linha) {
     casal_membros: [{ casal_id: 'c', users: { id: 'ana', apelido: 'Ana' } }, { casal_id: 'c', users: { id: 'beto', apelido: 'Beto' } }],
   }
   const from = (t: string) => {
-    let linhas = tabelas[t], mudanca: Linha | null = null
+    let linhas = tabelas[t] ?? [], mudanca: Linha | null = null
     const q = {
-      select: () => q, order: () => q,
+      select: () => q, order: () => q, or: () => q, limit: () => q,
       update: (m: Linha) => { mudanca = m; return q },
       upsert: async (novas: Linha[]) => {
         for (const n of novas) if (!capturas.some(c => c.id === n.id)) capturas.push({ status: 'pendente', ...n })

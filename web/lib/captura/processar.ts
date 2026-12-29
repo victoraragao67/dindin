@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { todayBRTStr } from '../date'
+import { lerAprendizados } from './aprendizados'
 import type { Escopo } from './escopo'
 import { interpretar, porLLM, type GastoLido } from './interpretar'
 import { camposPendentes, completarComIA, type ContextoCaptura, type Interpretacao, type Pessoa } from './regra'
@@ -20,12 +21,13 @@ export type CapturaLida = GastoLido & { id: string }
 /** Categorias e pessoas do casal, no formato que as regras e a IA usam. */
 export async function carregarContexto(
   db: SupabaseClient,
-  captura: Pick<Captura, 'casal_id' | 'criado_por' | 'texto_original'>,
+  captura: Pick<Captura, 'casal_id' | 'criado_por' | 'texto_original'> & { escopo?: Escopo },
   hoje: string,
 ): Promise<ContextoCaptura | null> {
-  const [{ data: cats }, { data: membros }] = await Promise.all([
+  const [{ data: cats }, { data: membros }, aprendizados] = await Promise.all([
     db.from('categories').select('id, nome, aliases').eq('casal_id', captura.casal_id).eq('ativo', true).order('ordem'),
     db.from('casal_membros').select('users!casal_membros_user_id_fkey ( id, apelido )').eq('casal_id', captura.casal_id),
+    lerAprendizados(db, captura.casal_id, captura.criado_por),
   ])
 
   const pessoas = ((membros ?? []) as { users: Pessoa | Pessoa[] | null }[])
@@ -40,6 +42,8 @@ export async function carregarContexto(
     categorias: (cats ?? []) as CategoriaCaptura[],
     eu,
     parceiro:   pessoas.find(p => p.id !== eu.id) ?? null,
+    escopo:     captura.escopo,
+    aprendizados: aprendizados ?? [],
   }
 }
 

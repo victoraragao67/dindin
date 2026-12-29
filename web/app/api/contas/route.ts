@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { adiarConta, confirmarConta, criarRecorrente, desfazerConta, mudarModoConta } from '@/app/(app)/actions'
+import { adiarConta, concluirRevisao, confirmarConta, criarRecorrente, desfazerConta, mudarModoConta, pausarAssinatura } from '@/app/(app)/actions'
 import { montarMes, type Excecao, type MesContas, type Modelo } from '@/lib/contas/agrupar'
+import type { Assinatura } from '@/lib/contas/assinaturas'
 import { currentMonthRange, todayBRTStr } from '@/lib/date'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
@@ -23,6 +24,8 @@ const Corpo = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('adiar'), usuario }).passthrough(),
   z.object({ acao: z.literal('modo'), usuario }).passthrough(),
   z.object({ acao: z.literal('criar'), usuario }).passthrough(),
+  z.object({ acao: z.literal('pausar'), usuario }).passthrough(),
+  z.object({ acao: z.literal('revisada'), usuario }),
 ])
 
 const responder = (corpo: unknown) => Response.json(corpo, { headers: { 'Cache-Control': 'private, no-store' } })
@@ -44,6 +47,8 @@ export async function POST(request: Request) {
       : pedido.acao === 'desfazer' ? await desfazerConta(d as Parameters<typeof desfazerConta>[0])
       : pedido.acao === 'adiar' ? await adiarConta(d as Parameters<typeof adiarConta>[0])
       : pedido.acao === 'modo' ? await mudarModoConta(d as Parameters<typeof mudarModoConta>[0])
+      : pedido.acao === 'pausar' ? await pausarAssinatura(d as Parameters<typeof pausarAssinatura>[0])
+      : pedido.acao === 'revisada' ? await concluirRevisao()
       : await criarRecorrente(d as Parameters<typeof criarRecorrente>[0])
     if (r.error !== undefined) return Response.json({ erro: r.error }, { status: 422 })
     return responder(r.data)
@@ -61,7 +66,7 @@ async function buscar(): Promise<MesContas> {
 
   const supabase = createClient()
   const { start, end } = currentMonthRange()
-  const [modelos, gastos, excecoes] = await Promise.all([
+  const [modelos, gastos, excecoes, assinaturas] = await Promise.all([
     supabase.from('recurring_templates').select('id, descricao, dia_do_mes, valor_centavos, modo, perguntar_desde')
       .eq('casal_id', casal.casalId).eq('ativo', true),
     supabase.from('expenses').select('recurring_template_id, valor_total_centavos')
@@ -69,13 +74,19 @@ async function buscar(): Promise<MesContas> {
       .gte('data_compra', start).lte('data_compra', end),
     supabase.from('contas_mes').select('template_id, pulada, perguntar_em')
       .eq('casal_id', casal.casalId).eq('competencia', start),
+    supabase.from('recurring_templates').select('id, descricao, valor_centavos, revisada_em')
+      .eq('casal_id', casal.casalId).eq('ativo', true).eq('assinatura', true).order('descricao'),
   ])
   for (const r of [modelos, gastos, excecoes]) if (r.error) throw new Error(`buscar ${r.error.code}`)
 
-  return montarMes({
+  // 42703 = migração 055 ainda não aplicada: a coluna não existe
+  if (assinaturas.error && assinaturas.error.code !== '42703') throw new Error(`buscar ${assinaturas.error.code}`)
+
+  const mes = montarMes({
     hoje,
     modelos: modelos.data as Modelo[],
     registradas: (gastos.data ?? []).map(g => ({ template_id: g.recurring_template_id, valor_centavos: g.valor_total_centavos })),
     excecoes: excecoes.data as Excecao[],
   })
+  return { ...mes, assinaturas: (assinaturas.data ?? []) as Assinatura[] }
 }

@@ -1,4 +1,5 @@
-import type { NovoGastoInput } from '@/app/(app)/actions'
+import type { Aprendido, NovoGastoInput } from '@/app/(app)/actions'
+import type { Repetida } from '@/components/pergunta-parecida'
 import type { DadosCasca, Pendente, TipoCaptura } from './casca'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
@@ -54,13 +55,18 @@ export type ItemFila = {
   /** Hora da última mudança de escopo ou ajuste, e da última que o servidor recebeu */
   versao: number
   versaoServidor: number
-  /** O que a pessoa tocou. Vale sobre qualquer sugestão que chegar depois. */
   /**
    * Gasto de "Terminei a compra": depois de confirmado, fecha a lista.
    * Com notinha a pessoa confere os itens; sem, saem os que estavam no carrinho.
    */
   compra: { notinha: true } | { notinha: false; chaves: string[] } | null
-  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput } | { tipo: 'descartar' } | { tipo: 'desfazer' } | null
+  /** O que a pessoa tocou. Vale sobre qualquer sugestão que chegar depois. */
+  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput; corrigiu?: boolean; mesmoAssim?: boolean }
+    | { tipo: 'descartar' } | { tipo: 'juntar'; alvo: string } | { tipo: 'desfazer' } | null
+  /** O servidor achou uma compra igual do casal: espera "É a mesma" ou "São duas" */
+  parecida: Repetida | null
+  /** Categoria que esta correção ensinou */
+  aprendido: Aprendido | null
   feito: Desfecho | null
   erro: string | null
 }
@@ -74,7 +80,7 @@ export function novoItem(
     tipo: 'texto', loja: null, itens: [],
     tentado: false, enviado: false, refinado: false,
     sugestao: null, ajuste: {}, versao: 0, versaoServidor: 0,
-    compra: null, decisao: null, feito: null, erro: null,
+    compra: null, decisao: null, parecida: null, aprendido: null, feito: null, erro: null,
     ...extra,
   }
 }
@@ -90,8 +96,9 @@ export function itemDoServidor(p: Pendente, usuario: string): ItemFila {
 /** Mudou no cartão e o servidor ainda não sabe */
 const ajustePendente = (i: ItemFila) => i.versao !== i.versaoServidor
 
-/** Gasto da compra registrado, e a lista ainda não foi fechada */
-export const compraAberta = (i: ItemFila) => !!i.compra && i.feito === 'confirmada' && i.escopo === 'casal'
+/** Compra feita (registrada aqui, ou já anotada pelo outro), e a lista ainda não foi fechada */
+export const compraAberta = (i: ItemFila) => !!i.compra && i.escopo === 'casal'
+  && (i.feito === 'confirmada' || (i.feito === 'descartada' && !!i.parecida))
 
 /** Some ao sair da conta sem ter chegado ao servidor? */
 export const naoEnviado = (i: ItemFila) => !i.feito && (!i.enviado || i.decisao !== null || ajustePendente(i))
@@ -263,10 +270,13 @@ export type Resposta<T> = { ok: T } | Falha
 
 export type GastoSeparadoIA = { id: string; texto: string; sugestao: Interpretacao }
 
+type Confirmar = Extract<ItemFila['decisao'], { tipo: 'confirmar' }>
+
 export type ApiFila = {
   guardar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho; sugestao: Interpretacao }>>
   ajustar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho }>>
-  confirmar(i: ItemFila, gasto: NovoGastoInput): Promise<Resposta<{ status: Desfecho }>>
+  confirmar(i: ItemFila, d: Confirmar): Promise<Resposta<{ status: Desfecho; aprendido?: Aprendido } | { status: 'parecida'; com: Repetida['com'] }>>
+  juntar(i: ItemFila, alvo: string): Promise<Resposta<{ status: Desfecho }>>
   descartar(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
   desfazer(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
   /** O primeiro é o próprio item; os outros nasceram da separação. Vazio = nada mudou */
@@ -319,16 +329,25 @@ export async function subirFila(
     }
 
     if (!item || item.feito || !item.decisao) continue
-    const { tipo } = item.decisao
-    const r = item.decisao.tipo === 'confirmar' ? await api.confirmar(item, item.decisao.gasto)
+    const { decisao } = item
+    const { tipo } = decisao
+    const r = tipo === 'confirmar' ? await api.confirmar(item, decisao)
+      : tipo === 'juntar' ? await api.juntar(item, decisao.alvo)
       : tipo === 'desfazer' ? await api.desfazer(item)
       : await api.descartar(item)
-    if ('ok' in r) await fila.alterar(id, { feito: r.ok.status, erro: null })
+    if ('ok' in r) {
+      if (r.ok.status === 'parecida' && tipo === 'confirmar') {
+        const { gasto, corrigiu = false } = decisao
+        await fila.alterar(id, { decisao: null, erro: null, parecida: { com: r.ok.com, gasto, corrigiu } })
+      } else if (r.ok.status !== 'parecida') {
+        await fila.alterar(id, { feito: r.ok.status, erro: null, aprendido: ('aprendido' in r.ok && r.ok.aprendido) || null })
+      }
+    }
     else if (r.falha !== 'recusado') return r.falha
     // Não desfez: o gasto continua registrado
     else if (tipo === 'desfazer') await fila.alterar(id, { decisao: null, feito: 'confirmada', erro: r.erro })
     // Recusado: volta a perguntar, com o motivo à vista
-    else await fila.alterar(id, { decisao: null, erro: r.erro })
+    else await fila.alterar(id, { decisao: null, parecida: null, erro: r.erro })
   }
   return 'ok'
 }
@@ -401,7 +420,11 @@ export const apiFila: ApiFila = {
     acao: 'ajustar', usuario: i.usuario, id: i.id, escopo: i.escopo,
     valor_centavos: i.ajuste.valor_centavos, pagador_id: i.ajuste.pagador_id,
   }),
-  confirmar:   (i, gasto) => chamar(URL_FILA, { acao: 'confirmar', usuario: i.usuario, id: i.id, escopo: i.escopo, gasto }),
+  confirmar:   (i, d) => chamar(URL_FILA, {
+    acao: 'confirmar', usuario: i.usuario, id: i.id, escopo: i.escopo, gasto: d.gasto,
+    corrigiu: !!d.corrigiu, mesmo_assim: !!d.mesmoAssim,
+  }),
+  juntar:      (i, alvo) => chamar(URL_FILA, { acao: 'juntar', usuario: i.usuario, id: i.id, alvo }),
   descartar:   i => chamar(URL_FILA, { acao: 'descartar', usuario: i.usuario, id: i.id }),
   desfazer:    i => chamar(URL_FILA, { acao: 'desfazer', usuario: i.usuario, id: i.id }),
   interpretar: i => chamar('/api/captura/interpretar', { id: i.id }),
@@ -410,3 +433,7 @@ export const apiFila: ApiFila = {
 /** Fora da fila: a tela de correção espera a resposta. */
 export const corrigirNaRede = (i: ItemFila, notinha: Correcao): Promise<Resposta<{ status: 'pendente' }>> =>
   chamar(URL_FILA, { acao: 'corrigir', usuario: i.usuario, id: i.id, notinha })
+
+/** "Anotado: Cobasi é Pet." → Desfazer */
+export const esquecerNaRede = (i: ItemFila, { termo, pessoal, anterior }: Aprendido): Promise<Resposta<{ ok: true }>> =>
+  chamar(URL_FILA, { acao: 'esquecer', usuario: i.usuario, id: i.id, termo, pessoal, anterior })

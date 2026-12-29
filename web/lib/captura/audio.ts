@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { lerComIA, type Arquivo } from '../llm/gemini'
+import { categoriaAprendida } from './aprender'
 import { separarGastos, sinalDeEscopo, type Escopo } from './escopo'
 import {
   conferirGastos, contextoDoPrompt, FORMATO_GASTOS, GastosLLM, REGRAS_GASTOS, type ContextoCaptura, type GastoLido,
@@ -41,12 +42,12 @@ export function gastosDaTranscricao(
     const { escopo, duvida } = partes[0]
     return conferidos.map(g => ({
       ...g, escopo, duvida,
-      categoria_id: g.categoria_id ?? categoriaPorRegra(g.texto, ctx.categorias, g.valor_centavos),
+      categoria_id: categoriaAprendida({ ...ctx, texto: g.texto, escopo }) ?? g.categoria_id ?? categoriaPorRegra(g.texto, ctx.categorias, g.valor_centavos),
     }))
   }
 
   return partes.map(({ texto, escopo, duvida }, k) => {
-    const lida = porRegra({ ...ctx, texto })
+    const lida = porRegra({ ...ctx, texto, escopo })
     const ia = conferidos?.length === partes.length ? conferidos[k] : null
     const campos = camposPendentes(texto, lida, ctx.eu.id)
     // O valor da IA foi conferido no trecho dela; aqui tem de estar neste

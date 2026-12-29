@@ -1,4 +1,5 @@
 import type { NovoGastoInput } from '@/app/(app)/actions'
+import { categoriaAprendida, veioDoPessoal } from './captura/aprender'
 import { sinalDeEscopo, temAssunto, type Escopo } from './captura/escopo'
 import { porRegra, type Interpretacao, type Pessoa } from './captura/regra'
 import { numerosDoTexto, parcelasDoTexto } from './captura/texto'
@@ -12,13 +13,22 @@ const VALOR_ALTO = 500_000
 
 /** Leitura que vale: a do servidor, ou as regras aqui mesmo enquanto ela não vem. */
 function leitura(item: ItemFila, dados: DadosCasca | null): Interpretacao {
-  return item.sugestao ?? porRegra({
+  const ctx = {
     texto: item.texto,
     hoje: item.data,
     categorias: dados?.categorias ?? [],
     eu: dados?.eu ?? { id: '', apelido: '' },
     parceiro: dados?.parceiro ?? null,
-  })
+    escopo: item.escopo,
+    aprendizados: dados?.aprendizados,
+  }
+  const s = item.sugestao
+  // Já decidido: vale o que a pessoa viu ao tocar
+  if (!s || item.feito || item.decisao || item.parecida) return s ?? porRegra(ctx)
+  // Trocou de quem é o gasto: a categoria só dela não pode ir junto para o casal
+  return { ...s, categoria_id: item.escopo === 'casal' && veioDoPessoal(s.categoria_id, ctx)
+    ? porRegra(ctx).categoria_id
+    : categoriaAprendida(ctx) ?? s.categoria_id }
 }
 
 export type Cartao = {

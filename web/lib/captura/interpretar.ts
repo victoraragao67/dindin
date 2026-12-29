@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { gerarJson } from '../llm/gemini'
+import { categoriaAprendida } from './aprender'
 import { MAX_GASTOS } from './escopo'
 import { porRegra, type ContextoCaptura, type Interpretacao } from './regra'
 import { dataValidaOuHoje, numerosDoTexto } from './texto'
@@ -83,7 +84,8 @@ export function conferirGastos(ctx: ContextoCaptura, gastos: GastoIA[]): GastoLi
     lidos.push({
       texto,
       valor_centavos:   valorConfere ? centavos : null,
-      categoria_id:     ctx.categorias.some(c => c.id === r.categoria_id) ? r.categoria_id : null,
+      // O que a pessoa ensinou vale mais que o palpite da IA
+      categoria_id:     categoriaAprendida({ ...ctx, texto }) ?? (ctx.categorias.some(c => c.id === r.categoria_id) ? r.categoria_id : null),
       pagador_id:       r.pagador === 'parceiro' && ctx.parceiro ? ctx.parceiro.id : ctx.eu.id,
       data_compra:      dataValidaOuHoje(r.data_compra, ctx.hoje),
       descricao:        r.descricao?.trim().slice(0, 200) || null,
