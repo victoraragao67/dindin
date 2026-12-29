@@ -1,7 +1,8 @@
 import type { NovoGastoInput } from '@/app/(app)/actions'
-import type { DadosCasca, Pendente } from './casca'
+import type { DadosCasca, Pendente, TipoCaptura } from './casca'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
+import type { Correcao, ItemNota } from './notinha'
 
 /**
  * Fila do aparelho: o gasto é guardado aqui primeiro e sobe por trás.
@@ -32,6 +33,10 @@ export type ItemFila = {
   /** Uma mensagem pode ter vários gastos: mesmo grupo, um balão só */
   grupo: string
   mensagem: string
+  tipo: TipoCaptura
+  /** Só notinha */
+  loja: string | null
+  itens: ItemNota[]
   /** Veio da fila do servidor: quem anotou. null = escrito aqui na conversa */
   autor: string | null
   /** Dia BRT em que foi escrito */
@@ -60,6 +65,7 @@ export function novoItem(
   return {
     id, usuario, texto, data, criadoEm,
     escopo: 'casal', duvida: false, grupo: id, mensagem: texto, autor: null,
+    tipo: 'texto', loja: null, itens: [],
     tentado: false, enviado: false, refinado: false,
     sugestao: null, ajuste: {}, versao: 0, versaoServidor: 0,
     decisao: null, feito: null, erro: null,
@@ -70,7 +76,8 @@ export function novoItem(
 /** Captura do servidor em forma de item: ao tocar no cartão, ela entra na fila. */
 export function itemDoServidor(p: Pendente, usuario: string): ItemFila {
   return novoItem(p.id, p.texto, p.sugestao.data_compra, usuario, Date.parse(p.em), {
-    escopo: p.escopo, autor: p.autor, sugestao: p.sugestao, tentado: true, enviado: true, refinado: true,
+    escopo: p.escopo, autor: p.autor, sugestao: p.sugestao,
+    tipo: p.tipo ?? 'texto', loja: p.loja ?? null, itens: p.itens ?? [], tentado: true, enviado: true, refinado: true,
   })
 }
 
@@ -359,3 +366,7 @@ export const apiFila: ApiFila = {
   desfazer:    i => chamar(URL_FILA, { acao: 'desfazer', usuario: i.usuario, id: i.id }),
   interpretar: i => chamar('/api/captura/interpretar', { id: i.id }),
 }
+
+/** Fora da fila: a tela de correção espera a resposta. */
+export const corrigirNaRede = (i: ItemFila, notinha: Correcao): Promise<Resposta<{ status: 'pendente' }>> =>
+  chamar(URL_FILA, { acao: 'corrigir', usuario: i.usuario, id: i.id, notinha })

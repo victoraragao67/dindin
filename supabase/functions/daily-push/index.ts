@@ -202,10 +202,11 @@ async function gerarTextoLLM(prompt: string, ultimoLembrete: string | null): Pro
       ? `${prompt}\n\nNão repita (ou seja muito parecido com): "${ultimoLembrete}"`
       : prompt
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${GEMINI_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // No cabeçalho: URL aparece em log e em mensagem de erro
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
         body: JSON.stringify({
           contents: [{ parts: [{ text: fullPrompt }] }],
           generationConfig: { maxOutputTokens: 80, temperature: 0.9 },

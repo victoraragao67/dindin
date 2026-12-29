@@ -30,7 +30,7 @@ export async function GET() {
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
     // A RLS já deixa de fora as pessoais do outro
     supabase.from('capturas')
-      .select('id, texto_original, escopo, criado_por, created_at, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
+      .select('id, texto_original, escopo, criado_por, created_at, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por, tipo, loja, captura_itens(nome_original, nome_padrao, grupo, quantidade, unidade, valor_centavos)')
       .eq('status', 'pendente')
       .order('created_at'),
     supabase.from('v_saldo_atual').select('devedor_id, credor_id, valor_centavos'),
@@ -53,8 +53,8 @@ export async function GET() {
       parceiroAdmin: ehAdmin(pessoas.data?.find(p => p.id === casal.parceiro?.id)?.email) !== false,
       tema:       eu?.tema === 'dark' ? 'dark' : 'light',
       categorias: categorias.data ?? [],
-      pendentes:  (pendentes.data ?? []).map(({ id, texto_original, escopo, criado_por, created_at, ...sugestao }) => ({
-        id, texto: texto_original, escopo, autor: criado_por, em: created_at, sugestao,
+      pendentes:  (pendentes.data ?? []).map(({ id, texto_original, escopo, criado_por, created_at, tipo, loja, captura_itens, ...sugestao }) => ({
+        id, texto: texto_original, escopo, autor: criado_por, em: created_at, sugestao, tipo, loja, itens: captura_itens ?? [],
       })),
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
       em:         new Date().toISOString(),

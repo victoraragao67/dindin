@@ -15,3 +15,12 @@ export const IconeExemplo = () => (
 export const IconePainel = () => (
   <svg width="18" height="18" viewBox="0 0 24 24" strokeWidth="2" {...traco}><path d="M5 20V11M12 20V4M19 20v-6" /></svg>
 )
+export const IconeCamera = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="1.8" {...traco}><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+)
+export const IconeMicrofone = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" {...traco}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+)
+export const IconeVoltar = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" strokeWidth="2" {...traco}><path d="m15 5-7 7 7 7" /></svg>
+)

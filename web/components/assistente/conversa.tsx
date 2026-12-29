@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import Link from 'next/link'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
+import { enviarArquivo, reduzirFoto, type EnvioLocal } from '@/lib/arquivo-local'
 import { separarGastos, sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { assumirCampo } from '@/lib/campo'
 import { camposPendentes } from '@/lib/captura/regra'
@@ -10,14 +11,18 @@ import { divisaoDe, lerCartao, respostaDeValor, textoPrivacidade } from '@/lib/c
 import { CHAVE_ESCOPO, CHAVE_TEMA, registrarAbertura, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
-  apiFila, filaLocal, guardarDados, itemDoServidor, lerUltimosDados, naoEnviado, novoItem, refinarFila, resolvidosFora,
+  apiFila, corrigirNaRede, filaLocal, guardarDados, itemDoServidor, lerUltimosDados, naoEnviado, novoItem, refinarFila, resolvidosFora,
   subirFila, type Ajuste, type ItemFila,
 } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
+import { textoDaNotinha, type Correcao } from '@/lib/notinha'
 import { criarSincronizador } from '@/lib/sincronizador'
 import { CartaoGasto } from './cartao-gasto'
 import { Compositor } from './compositor'
+import { EnvioArquivo } from './envio-arquivo'
 import { IconeExemplo, IconePainel } from './icones'
+import { Notinha } from './notinha'
+import { Ouvindo, podeGravar } from './ouvindo'
 
 type ModalProps = Parameters<typeof ModalTipo>[0]
 type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; item?: ItemFila }
@@ -42,6 +47,10 @@ export function Conversa() {
   const [aviso, setAviso]     = useState('')
   const [escopo, setEscopo]   = useState<Escopo>('casal')
   const [formulario, setFormulario] = useState<Formulario | null>(null)
+  const [envios, setEnvios] = useState<EnvioLocal[]>([])
+  const [grava, setGrava]   = useState(false)
+  const [ouvindo, setOuvindo] = useState(false)
+  const [notinha, setNotinha] = useState<string | null>(null)
 
   const usar = useCallback((d: DadosCasca) => {
     dadosRef.current = d
@@ -156,6 +165,7 @@ export function Conversa() {
 
   useEffect(() => {
     setPronto(true)
+    setGrava(podeGravar())
     assumirCampo(campo.current)
     try { if (localStorage.getItem(CHAVE_ESCOPO) === 'pessoal') setEscopo('pessoal') } catch {}
     // Só a abertura de verdade: voltar do Painel não conta
@@ -228,9 +238,95 @@ export function Conversa() {
   const daConversa = itens.filter(i => !i.autor)
   const ultimo = daConversa[daConversa.length - 1]
 
-  useEffect(() => { if (daConversa.length) fim.current?.scrollIntoView({ block: 'end' }) }, [daConversa.length])
+  const naTela = daConversa.length + envios.length
+  // A falha ganha botões embaixo: rola até eles
+  const parados = envios.filter(e => !e.enviando).length
+  useEffect(() => { if (naTela) fim.current?.scrollIntoView({ block: 'end' }) }, [naTela, parados])
 
   /* ── Ações ──────────────────────────────────────────────────── */
+
+  const esperaValor = (i: ItemFila | undefined): i is ItemFila =>
+    !!i && !i.feito && !i.decisao && lerCartao(i, dadosRef.current).valor === null
+
+  /** Áudio ou foto. O arquivo fica na memória até ser lido ou descartado. */
+  async function mandarArquivo(e: EnvioLocal) {
+    const usuario = dadosRef.current?.eu.id
+    if (!usuario) return
+    setAviso('')
+    const mudar = (m: Partial<EnvioLocal>) => setEnvios(l => l.map(x => (x.id === e.id ? { ...x, ...m } : x)))
+    setEnvios(l => (l.some(x => x.id === e.id) ? l : [...l, e]))
+    mudar({ enviando: true, erro: null })
+
+    const r = await enviarArquivo(e, usuario)
+    if ('falha' in r) {
+      if (r.falha === 'sessao') return window.location.replace('/login')
+      if (r.falha === 'outra-conta') return window.location.reload()
+      return mudar(r.falha === 'recusado'
+        ? { enviando: false, tentar: r.tentar, erro: r.erro }
+        : { enviando: false, tentar: true, erro: 'Sem internet para ler agora.' })
+    }
+
+    try {
+      if ('resposta' in r.ok) {
+        const alvo = (await filaLocal.listar(usuario)).find(i => i.id === e.respondendo)
+        const resposta = respostaDeValor(r.ok.resposta)
+        if (esperaValor(alvo) && resposta) await ajustar(alvo, { ajuste: resposta.ajuste, ...resposta.sinal })
+        // Resolvida enquanto o áudio era lido: o que foi dito não se perde
+        else if (campo.current && !campo.current.value) campo.current.value = r.ok.resposta
+      } else {
+        const criadoEm = Date.now()
+        for (const [k, g] of Array.from(r.ok.gastos.entries())) {
+          await filaLocal.guardar(novoItem(g.id, g.texto, e.data, usuario, criadoEm + k / 1000, {
+            tipo: e.tipo, escopo: g.escopo, duvida: g.duvida, grupo: e.id, mensagem: r.ok.mensagem,
+            sugestao: g.sugestao, loja: g.loja, itens: g.itens, tentado: true, enviado: true, refinado: true,
+          }))
+        }
+      }
+    } catch (err) {
+      // Já está no servidor: volta em "Para confirmar"
+      console.error('[casca] arquivo:', err)
+      sincronizar(true)
+    }
+    await mostrar().catch(() => {})
+    setEnvios(l => l.filter(x => x.id !== e.id))
+  }
+
+  const novoEnvio = (tipo: EnvioLocal['tipo'], arquivo: Blob, segundos = 0): EnvioLocal => ({
+    id: crypto.randomUUID(), tipo, arquivo, segundos, data: todayBRTStr(), escopo,
+    respondendo: tipo === 'audio' && esperaValor(ultimo) ? ultimo.id : null, enviando: true, erro: null, tentar: true,
+  })
+
+  async function fotografar(foto: File) {
+    try {
+      await mandarArquivo(novoEnvio('foto', await reduzirFoto(foto)))
+    } catch (err) {
+      console.error('[casca] foto:', err)
+      setAviso('Não consegui abrir esta foto. Tire outra ou digite aqui.')
+    }
+  }
+
+  function semMicrofone(motivo: string) {
+    setOuvindo(false)
+    setAviso(motivo)
+    // Depois de o diálogo devolver o foco
+    setTimeout(() => campo.current?.focus())
+  }
+
+  async function corrigir(item: ItemFila, c: Correcao): Promise<string | null> {
+    const r = await corrigirNaRede({ ...item, usuario: dadosRef.current?.eu.id ?? item.usuario }, c)
+    if ('falha' in r) {
+      if (r.falha === 'sessao') window.location.replace('/login')
+      if (r.falha === 'outra-conta') window.location.reload()
+      return r.falha === 'recusado' ? r.erro : 'Sem internet para corrigir agora. Tente de novo.'
+    }
+    const { valor_centavos: _, ...ajuste } = item.ajuste
+    const lido = lerCartao(item, dados).lido
+    await decidir(item, {
+      loja: c.loja, itens: c.itens, texto: textoDaNotinha(c.loja), ajuste,
+      sugestao: { ...lido, valor_centavos: c.valor_centavos, data_compra: c.data_compra, descricao: c.loja },
+    })
+    return null
+  }
 
   async function enviar(texto: string) {
     if (!texto) return
@@ -242,7 +338,7 @@ export function Conversa() {
     }
 
     // "Anotei. Quanto foi?" → a resposta completa a mesma anotação
-    if (ultimo && !ultimo.feito && !ultimo.decisao && lerCartao(ultimo, dados).valor === null) {
+    if (esperaValor(ultimo)) {
       const resposta = respostaDeValor(texto)
       if (resposta) {
         if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
@@ -323,12 +419,14 @@ export function Conversa() {
       onDescartar={() => decidir(item, { decisao: { tipo: 'descartar' } })}
       onDesfazer={() => decidir(item, { feito: null, decisao: { tipo: 'desfazer' } })}
       onTentar={() => sincronizar(false)}
+      onVerNotinha={() => setNotinha(item.id)}
     />
   )
 
   const parceiro = dados?.parceiro?.apelido
   const exemplos = ['80 no mercado', `${parceiro ? `${parceiro} pagou ` : ''}45,90 de uber ontem`, '60 na academia, só meu']
   const Modal = formulario?.Modal
+  const aberta = notinha ? [...itens, ...doServidor].find(i => i.id === notinha) : undefined
 
   return (
     <div className="casca flex flex-col" style={{ height: 'calc(100dvh - env(safe-area-inset-top))', background: 'var(--bg)', color: 'var(--ink)' }}>
@@ -361,13 +459,13 @@ export function Conversa() {
           </section>
         )}
 
-        {daConversa.length === 0 ? (
+        {naTela === 0 ? (
           <div className="mt-auto space-y-5">
             <div className="space-y-2">
               <p className="text-4xl font-semibold leading-[1.1] tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
                 {dados?.eu.apelido ? `Oi, ${dados.eu.apelido}. ` : ''}O que você gastou hoje?
               </p>
-              <p className="text-base" style={{ color: 'var(--muted)' }}>Do casal ou só seu. Escreva do seu jeito.</p>
+              <p className="text-base" style={{ color: 'var(--muted)' }}>Do casal ou só seu. {grava ? 'Escreva, fale ou fotografe a notinha.' : 'Escreva ou fotografe a notinha.'}</p>
             </div>
             <ul aria-label="Exemplos" className="divide-y divide-[var(--border)] overflow-hidden rounded-[20px] border" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
               {exemplos.map(ex => (
@@ -392,12 +490,48 @@ export function Conversa() {
             {cartao(item)}
           </div>
         ))}
+        {envios.map(e => (
+          <EnvioArquivo
+            key={e.id}
+            envio={e}
+            onTentar={() => void mandarArquivo(e)}
+            onDescartar={() => setEnvios(l => l.filter(x => x.id !== e.id))}
+          />
+        ))}
         <div ref={fim} />
       </main>
 
       {aviso && <p role="alert" className="px-5 pb-2 text-sm" style={{ color: 'var(--erro)' }}>{aviso}</p>}
 
-      <Compositor campo={campo} pronto={pronto} escopo={escopo} onEscopo={trocarEscopo} onEnviar={enviar} />
+      <Compositor
+        campo={campo}
+        pronto={pronto}
+        escopo={escopo}
+        onEscopo={trocarEscopo}
+        onEnviar={enviar}
+        onFalar={dados && grava ? () => { setAviso(''); setOuvindo(true) } : undefined}
+        onFoto={dados ? foto => void fotografar(foto) : undefined}
+      />
+
+      {ouvindo && (
+        <Ouvindo
+          onPronto={(audio, segundos) => { setOuvindo(false); void mandarArquivo(novoEnvio('audio', audio, segundos)) }}
+          onCancelar={() => setOuvindo(false)}
+          onErro={semMicrofone}
+        />
+      )}
+
+      {aberta && (
+        <Notinha
+          key={aberta.id}
+          item={aberta}
+          dados={dados}
+          onFechar={() => setNotinha(null)}
+          onConfirmar={gasto => void decidir(aberta, { decisao: { tipo: 'confirmar', gasto } })}
+          onCompletar={() => completar(aberta)}
+          onCorrigir={c => corrigir(aberta, c)}
+        />
+      )}
 
       {Modal && dados && (
         <Modal

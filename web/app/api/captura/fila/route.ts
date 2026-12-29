@@ -2,9 +2,10 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import {
-  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, desfazerCaptura, descartarCaptura, guardarCaptura,
+  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, corrigirNotinha, desfazerCaptura, descartarCaptura, guardarCaptura,
   type NovoGastoInput,
 } from '@/app/(app)/actions'
+import type { Correcao } from '@/lib/notinha'
 
 /**
  * POST /api/captura/fila — recebe a fila do aparelho.
@@ -30,6 +31,8 @@ const Corpo = z.discriminatedUnion('acao', [
   z.object({ acao: z.literal('confirmar'), ...base, escopo: escopo.default('casal'), gasto: z.custom<NovoGastoInput>(v => typeof v === 'object' && v !== null) }),
   z.object({ acao: z.literal('descartar'), ...base }),
   z.object({ acao: z.literal('desfazer'), ...base }),
+  // `notinha` também é validada pela action
+  z.object({ acao: z.literal('corrigir'), ...base, notinha: z.custom<Correcao>(v => typeof v === 'object' && v !== null) }),
 ])
 
 export async function POST(request: Request) {
@@ -53,6 +56,13 @@ export async function POST(request: Request) {
     return r.error !== undefined
       ? Response.json({ erro: r.error }, { status: 422 })
       : Response.json({ status: 'desfeita' })
+  }
+
+  if (pedido.acao === 'corrigir') {
+    const r = await corrigirNotinha(pedido.id, pedido.notinha)
+    return r.error !== undefined
+      ? Response.json({ erro: r.error }, { status: 422 })
+      : Response.json({ status: 'pendente' })
   }
 
   const r = pedido.acao === 'ajustar'

@@ -53,3 +53,13 @@ body {
   /* Safe area iOS — empurra conteudo pra baixo da status bar */
   padding-top: env(safe-area-inset-top);
 }
+
+/* Ondas da gravação */
+@keyframes onda {
+  from { transform: scaleY(.45); }
+  to   { transform: scaleY(1); }
+}
+.onda { animation: onda .7s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) {
+  .onda { animation: none; }
+}

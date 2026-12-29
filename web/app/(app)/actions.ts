@@ -12,6 +12,7 @@ import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { todayBRTStr } from '@/lib/date'
+import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type Correcao } from '@/lib/notinha'
 
 // ── Schemas ───────────────────────────────────────────────────
 
@@ -340,6 +341,62 @@ export async function desfazerCaptura(id: string): Promise<ActionResult> {
     revalidatePath('/painel')
     revalidatePath('/gastos')
   }
+  return { data: { id } }
+}
+
+const CorrecaoSchema = z.object({
+  loja: z.string().trim().max(80, 'Nome da loja muito longo.').nullable(),
+  valor_centavos: NovoGastoSchema.shape.valor_total_centavos,
+  data_compra: z.string(),
+  itens: z.array(z.object({
+    nome_original:  z.string().trim().min(1).max(120),
+    nome_padrao:    z.string().trim().min(1, 'Todo item precisa de nome.').max(120),
+    grupo:          z.enum(GRUPOS),
+    quantidade:     z.number().positive('Quantidade inválida.').lt(1_000_000),
+    unidade:        z.enum(UNIDADES),
+    valor_centavos: z.number().int().min(0).max(5_000_000),
+  })).max(MAX_ITENS),
+})
+
+/** "Corrigir" da notinha, antes de confirmar: loja, total, data e a lista inteira de itens. */
+export async function corrigirNotinha(id: string, input: Correcao): Promise<ActionResult> {
+  const parsed = CorrecaoSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
+  const { itens, valor_centavos, data_compra } = parsed.data
+  const loja = parsed.data.loja || null
+  if (dataValidaOuHoje(data_compra, todayBRTStr()) !== data_compra) return { error: 'Data inválida.' }
+
+  // Pela sessão: só passa quem enxerga a captura, e só enquanto não foi resolvida
+  const { data, error } = await createClient()
+    .from('capturas')
+    .update({ loja, valor_centavos, data_compra, texto_original: textoDaNotinha(loja), descricao: loja })
+    .eq('id', id)
+    .eq('tipo', 'foto')
+    .eq('status', 'pendente')
+    .select('id')
+  if (error) {
+    console.error('[corrigirNotinha]', error.code)
+    return { error: 'Erro ao corrigir. Tente novamente.' }
+  }
+  if (!data?.length) return { error: 'Esta notinha já foi resolvida.' }
+
+  // captura_itens não tem policy de escrita. Os novos entram antes de os antigos saírem.
+  const admin = createAdminClient()
+  const antigos = await admin.from('captura_itens').select('id').eq('captura_id', id)
+  const novos = antigos.error || itens.length === 0
+    ? antigos
+    : await admin.from('captura_itens').insert(itens.map(i => ({ ...i, captura_id: id })))
+  let falha = novos.error
+  const ids = (antigos.data ?? []).map(i => i.id as string)
+  for (let k = 0; !falha && k < ids.length; k += 100) {
+    falha = (await admin.from('captura_itens').delete().in('id', ids.slice(k, k + 100))).error
+  }
+  if (falha) {
+    console.error('[corrigirNotinha] itens:', falha.code)
+    return { error: 'Erro ao corrigir. Tente novamente.' }
+  }
+
+  revalidatePath('/painel')
   return { data: { id } }
 }
 
