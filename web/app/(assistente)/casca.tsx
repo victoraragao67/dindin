@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import Link from 'next/link'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
 import { camposPendentes, porRegra, type Interpretacao } from '@/lib/captura/regra'
@@ -12,12 +12,15 @@ import {
   type ItemFila,
 } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
+import { criarSincronizador } from '@/lib/sincronizador'
 import { Cartao } from './cartao'
 
 type ModalProps = Parameters<typeof ModalTipo>[0]
 type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial }
 
 const TENTAR_DE_NOVO_MS = 30_000
+/** De quanto em quanto tempo o "há X min" é refeito */
+const RELOGIO_MS = 30_000
 let jaMediu = false
 
 /** Leitura que vale: a do servidor, ou as regras aqui mesmo enquanto ela não vem. */
@@ -36,8 +39,6 @@ export function Casca() {
   const fim    = useRef<HTMLDivElement>(null)
   // Valor atual para as funções assíncronas, sem depender do render
   const dadosRef = useRef<DadosCasca | null>(null)
-  const rodando  = useRef<Promise<void> | null>(null)
-  const deNovo   = useRef(false)
   const relogio  = useRef<ReturnType<typeof setTimeout>>()
 
   const [pronto, setPronto]   = useState(false)
@@ -97,39 +98,48 @@ export function Casca() {
     return true
   }, [mostrar, usar])
 
-  const subir = useCallback(async () => {
+  /** Sobe a fila; true se algum gasto foi confirmado agora (o saldo mudou). */
+  const subir = useCallback(async (): Promise<boolean> => {
     const eu = dadosRef.current?.eu.id
-    if (!eu) return
-    const fim = await subirFila({ ...filaLocal, alterar: async (id, m) => { await filaLocal.alterar(id, m); await mostrar() } }, apiFila, eu)
-    if (fim === 'sessao') return window.location.replace('/login')
+    if (!eu) return false
+    let confirmou = false
+    const fim = await subirFila({
+      ...filaLocal,
+      alterar: async (id, m) => {
+        if (m.feito === 'confirmada') confirmou = true
+        await filaLocal.alterar(id, m)
+        await mostrar()
+      },
+    }, apiFila, eu)
+    if (fim === 'sessao') { window.location.replace('/login'); return false }
     // Entraram com outra conta em outra aba: recomeça com a tela dela
-    if (fim === 'outra-conta') return window.location.reload()
+    if (fim === 'outra-conta') { window.location.reload(); return false }
     setSemRede(fim === 'rede')
     if (fim === 'ok') {
       void refinarFila(filaLocal, apiFila, eu, i => !!i.sugestao && camposPendentes(i.texto, i.sugestao, eu).length > 0)
         .then(mostrar)
         .catch(() => {})
     }
+    return confirmou
   }, [mostrar])
 
-  /** Uma sincronização por vez; pedido no meio do caminho roda ao final. */
-  const sincronizar = useCallback((comDados: boolean) => {
-    if (rodando.current) { deNovo.current = true; return }
-    clearTimeout(relogio.current)
-    rodando.current = (async () => {
-      let buscar = comDados || !dadosRef.current
-      do {
-        deNovo.current = false
-        if (buscar && !(await atualizarDados())) break
-        buscar = false
-        await subir()
-      } while (deNovo.current)
-      if ((await mostrar()).some(naoEnviado) && document.visibilityState === 'visible') {
-        relogio.current = setTimeout(() => sincronizar(false), TENTAR_DE_NOVO_MS)
-      }
-    })()
-      .catch(err => console.error('[casca] sincronizar:', err))
-      .finally(() => { rodando.current = null })
+  const sincronizar = useMemo(() => {
+    const rodar = criarSincronizador({
+      temDados: () => dadosRef.current !== null,
+      buscar: atualizarDados,
+      subir,
+      aoFim: async faltaBuscar => {
+        const falta = (await mostrar()).some(naoEnviado) || faltaBuscar
+        clearTimeout(relogio.current)
+        if (falta && document.visibilityState === 'visible') {
+          relogio.current = setTimeout(() => pedir(false), TENTAR_DE_NOVO_MS)
+        }
+      },
+    })
+    const pedir = (comDados: boolean) => {
+      rodar(comDados).catch(err => console.error('[casca] sincronizar:', err))
+    }
+    return pedir
   }, [atualizarDados, mostrar, subir])
 
   /* ── Formulário completo, carregado só quando precisa ───────── */
@@ -186,7 +196,12 @@ export function Casca() {
       navigator.serviceWorker.register('/sw.js').catch(err => console.error('[casca] sw:', err))
     }
 
-    const voltou = () => { if (document.visibilityState === 'visible') sincronizar(true) }
+    const voltou = () => {
+      if (document.visibilityState !== 'visible') return
+      setAgora(Date.now())
+      sincronizar(true)
+    }
+    const ponteiro = setInterval(() => setAgora(Date.now()), RELOGIO_MS)
     const caiu = () => setSemRede(true)
     window.addEventListener('online', voltou)
     window.addEventListener('offline', caiu)
@@ -198,6 +213,7 @@ export function Casca() {
       window.removeEventListener('focus', voltou)
       document.removeEventListener('visibilitychange', voltou)
       clearTimeout(relogio.current)
+      clearInterval(ponteiro)
     }
   }, [abrirFormulario, mostrar, sincronizar, usar])
 
