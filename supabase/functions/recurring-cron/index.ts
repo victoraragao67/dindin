@@ -6,9 +6,9 @@
  *
  * Agendamento: 0 11 * * *  (11:00 UTC = 08:00 BRT)
  *
- * Idempotência: o índice uq_expense_recurring_mes no banco
- * impede duplicatas — inserções conflitantes retornam código 23505
- * e são contadas como "pulados".
+ * Idempotência: consulta antes o que já foi gerado no mês. O índice
+ * uq_expense_recurring_mes segue como garantia contra corrida (23505 =
+ * "pulado"). Não dá para usar upsert: o índice é parcial e por expressão.
  *
  * Multi-tenant: push é enviado separadamente por casal — cada casal
  * recebe apenas a contagem dos seus próprios recorrentes.
@@ -62,8 +62,31 @@ Deno.serve(async (_req: Request) => {
   // Rastreia quantos recorrentes foram gerados por casal (para push isolado)
   const geradosPorCasal = new Map<string, number>()
 
+  // ── O que já foi gerado este mês (evita erros 23505 no log) ─
+  // Inclui cancelados: o índice único também os considera.
+  const ultimoDia = new Date(Date.UTC(year, brt.getUTCMonth() + 1, 0)).getUTCDate()
+  const { data: existentes, error: existentesError } = await supabase
+    .from('expenses')
+    .select('recurring_template_id')
+    .in('recurring_template_id', lista.map((t: { id: string }) => t.id))
+    .gte('data_compra', `${year}-${month}-01`)
+    .lte('data_compra', `${year}-${month}-${ultimoDia}`)
+
+  if (existentesError) {
+    // Segue mesmo assim: o índice único impede duplicatas
+    console.warn('[recurring-cron] não consultou os já gerados:', existentesError.message)
+  }
+  const jaGerados = new Set(
+    (existentes ?? []).map((e: { recurring_template_id: string }) => e.recurring_template_id)
+  )
+
   // ── Processar cada template ───────────────────────────────
   for (const t of lista) {
+    if (jaGerados.has(t.id)) {
+      pulados++
+      continue
+    }
+
     // data_compra = dia_do_mes correto no mês atual
     const dia        = String(t.dia_do_mes).padStart(2, '0')
     const dataCompra = `${year}-${month}-${dia}`

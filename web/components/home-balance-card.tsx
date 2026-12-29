@@ -63,6 +63,8 @@ type Props = {
   detalhe: DetalheRow | null
   imbalance?: RecurringImbalanceRow[]
   dividaLiquida?: DividaLiquidaInfo | null
+  /** Capturas ainda não confirmadas — ficam fora do saldo */
+  pendentes?: number
 }
 
 export function HomeBalanceCard({
@@ -72,6 +74,7 @@ export function HomeBalanceCard({
   detalhe,
   imbalance = [],
   dividaLiquida,
+  pendentes = 0,
 }: Props) {
   const [showModal, setShowModal] = useState(false)
   const [gastosApelido, setGastosApelido] = useState<string | null>(null)
@@ -231,6 +234,12 @@ export function HomeBalanceCard({
               <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>ver lista ›</p>
             </button>
           </div>
+        )}
+
+        {pendentes > 0 && (
+          <p className="text-xs mt-3" style={{ color: 'var(--muted)' }}>
+            não inclui {pendentes} gasto{pendentes > 1 ? 's' : ''} a revisar
+          </p>
         )}
       </div>
 

@@ -7,7 +7,10 @@
  * Para cada usuário com push ativo (1 push/dia — idempotente):
  *   1. temRisco       = alguma categoria do casal em risco (vai_estourar/estourou)
  *                       não alertada nos últimos 7 dias
- *   2. faltaRegistro  = usuário não registrou hoje E está na escada 1/2/3/4/7/14/21
+ *   2. faltaRegistro  = casal não registrou hoje E está na escada 1/2/3/4/7/14/21
+ *                       (recorrentes automáticos não contam; captura conta)
+ *   3. pendentes      = capturas na fila "a revisar", na mesma escada ou no
+ *                       próprio dia. Substitui as mensagens abaixo.
  *
  *   risco + falta → mensagem COMBINADA (LLM)
  *   só risco      → mensagem de RISCO (LLM)
@@ -145,6 +148,23 @@ function brtHoje(): { ano: number; mes: number; dia: number; hora: number; hojeS
   const diasRestantes = diasNoMes - dia
   const diaSemana     = brt.getUTCDay() // 0=dom
   return { ano, mes, dia, hora, hojeStr, diaSemana, diasNoMes, diasRestantes }
+}
+
+const DIAS_ENVIO = new Set([1, 2, 3, 4, 7, 14, 21])
+
+/** Dias desde o último registro do casal (gasto não recorrente ou captura). */
+function calcularRegistro(
+  ultimaCompra: string | null,
+  ultimaCapturaEm: string | null,
+  hojeStr: string,
+): { registrouHoje: boolean; diasSem: number } {
+  const diaCaptura = ultimaCapturaEm
+    ? new Date(new Date(ultimaCapturaEm).getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    : null
+  const ultimo = [ultimaCompra, diaCaptura].filter((d): d is string => d !== null).sort().pop()
+  if (!ultimo) return { registrouHoje: false, diasSem: 999 }
+  const diasSem = Math.max(0, Math.round((Date.parse(hojeStr) - Date.parse(ultimo)) / 86400000))
+  return { registrouHoje: diasSem === 0, diasSem }
 }
 
 async function carregarBaldes(supabase: ReturnType<typeof createClient>): Promise<Baldes> {
@@ -425,6 +445,40 @@ Deno.serve(async (_req: Request) => {
 
     const predRisco = (predData ?? []) as PreditivaRow[]
 
+    // Registro do CASAL (a mensagem diz "vocês"). Recorrentes são lançados
+    // pelo cron e não provam uso. Captura conta como registro.
+    const [{ data: ultimoExp }, { data: ultimaCap }, { count: pendentesCount }] = await Promise.all([
+      supabase
+        .from('expenses')
+        .select('data_compra')
+        .eq('casal_id', casal.id)
+        .neq('origem', 'recorrente')
+        .lte('data_compra', hojeStr)
+        .order('data_compra', { ascending: false })
+        .limit(1),
+      supabase
+        .from('capturas')
+        .select('created_at')
+        .eq('casal_id', casal.id)
+        .order('created_at', { ascending: false })
+        .limit(1),
+      supabase
+        .from('capturas')
+        .select('id', { count: 'exact', head: true })
+        .eq('casal_id', casal.id)
+        .eq('status', 'pendente'),
+    ])
+
+    const pendentes = pendentesCount ?? 0
+    const { registrouHoje, diasSem } = calcularRegistro(
+      (ultimoExp ?? [])[0]?.data_compra ?? null,
+      (ultimaCap ?? [])[0]?.created_at ?? null,
+      hojeStr,
+    )
+    const faltaRegistro  = !registrouHoje && DIAS_ENVIO.has(diasSem)
+    // Limitado à mesma escada: fila esquecida não vira push diário para sempre
+    const avisarPendentes = pendentes > 0 && (registrouHoje || faltaRegistro)
+
     // Membro(s) do casal com push ativo
     const { data: subsData } = await supabase
       .from('push_subscriptions')
@@ -449,36 +503,6 @@ Deno.serve(async (_req: Request) => {
         pulados++
         continue
       }
-
-      // Verifica se usuário registrou hoje
-      const { data: expHoje } = await supabase
-        .from('expenses')
-        .select('data_compra')
-        .eq('pagador_id', userId)
-        .eq('data_compra', hojeStr)
-        .limit(1)
-
-      const registrouHoje = (expHoje ?? []).length > 0
-
-      // Calcula diasSemRegistrar para faltaRegistro
-      let diasSem = 0
-      if (!registrouHoje) {
-        const { data: ultimoExp } = await supabase
-          .from('expenses')
-          .select('data_compra')
-          .eq('pagador_id', userId)
-          .lte('data_compra', hojeStr)
-          .order('data_compra', { ascending: false })
-          .limit(1)
-
-        const lastDate = (ultimoExp ?? [])[0]?.data_compra ?? null
-        diasSem = lastDate
-          ? Math.round((new Date(hojeStr).getTime() - new Date(lastDate).getTime()) / 86400000)
-          : 999
-      }
-
-      const DIAS_ENVIO = new Set([1, 2, 3, 4, 7, 14, 21])
-      const faltaRegistro = !registrouHoje && diasSem <= 21 && DIAS_ENVIO.has(diasSem)
 
       // Verifica risco desta categoria não alertada nos últimos 7 dias
       let riscoCategoria: PreditivaRow | null = null
@@ -507,8 +531,8 @@ Deno.serve(async (_req: Request) => {
 
       const temRisco = riscoCategoria !== null
 
-      if (!temRisco && !faltaRegistro) {
-        console.log(`[daily-push] usuário ${userId} — sem sinal (registrou hoje: ${registrouHoje}) — pulado`)
+      if (!temRisco && !faltaRegistro && !avisarPendentes) {
+        console.log(`[daily-push] usuário ${userId} — sem sinal (casal registrou hoje: ${registrouHoje}) — pulado`)
         pulados++
         continue
       }
@@ -518,7 +542,11 @@ Deno.serve(async (_req: Request) => {
       let body: string
       let tipoLog: string
 
-      if (temRisco && faltaRegistro) {
+      if (avisarPendentes) {
+        // O risco não é marcado como alertado: fica para um próximo dia
+        body    = `Vocês têm ${pendentes} gasto${pendentes > 1 ? 's' : ''} para confirmar 📝`
+        tipoLog = 'pendentes'
+      } else if (temRisco && faltaRegistro) {
         body    = await textoRiscoFalta(riscoCategoria!, diasSem, diaSemana, diasRestantes, baldes, ultimoLembrete, apelidos)
         tipoLog = 'risco+falta'
       } else if (temRisco) {
@@ -533,7 +561,7 @@ Deno.serve(async (_req: Request) => {
       await enviarPush(
         userSubs.map(s => ({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth })),
         body,
-        temRisco ? '/resumo' : '/?modal=novo-gasto',
+        avisarPendentes ? '/' : temRisco ? '/resumo' : '/?modal=novo-gasto',
         supabase,
       )
 
@@ -546,7 +574,7 @@ Deno.serve(async (_req: Request) => {
       }
 
       // Registra alerta de risco no dedup
-      if (temRisco && riscoCategoria) {
+      if (!avisarPendentes && temRisco && riscoCategoria) {
         try {
           await supabase
             .from('category_alerts_sent')

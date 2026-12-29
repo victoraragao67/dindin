@@ -64,13 +64,20 @@
 **Decisão:** Web Push API às 22h BRT pergunta "Registrou os gastos de hoje?".
 **Motivo:** O problema-raiz declarado pelo CEO é "esquecemos de registrar". Notificação proativa ataca a causa diretamente. Web Push funciona em Android Chrome nativo e em iOS Safari (16.4+) **quando o PWA está instalado** — instalar é parte do onboarding obrigatório.
 
-### ADR-007: Sem parser de linguagem natural na V1
-**Decisão:** Input via formulário guiado, não texto livre.
+### ADR-007: Sem parser de linguagem natural na V1 (revisto em 29/12/2026)
+**Revisão:** a porta de entrada passa a ser texto livre (`capturas`); o formulário guiado vira a etapa de **revisão**. Exigir valor, categoria e divisão na hora fazia o registro ser adiado e perdido. A captura não é gasto: só vira `expense` ao ser confirmada, então saldo, metas e resumo não mudam. A IA apenas sugere (validação com Zod, valor conferido contra o texto) e, se falhar, uma regra simples assume. O Atalho do iPhone usa a mesma fila via `POST /api/captura`, autenticado por token (só o SHA-256 no banco).
+
+**Decisão original:** Input via formulário guiado, não texto livre.
 **Motivo:** Reduz erro de input a quase zero; categoria sempre selecionada; sem ambiguidade de "ifood" vs "delivery". Texto livre / áudio / OCR ficam pra Fase 2/3 como aceleradores opcionais.
 
 ## Fluxos principais
 
-### Registrar gasto
+### Capturar gasto (entrada padrão)
+1. FAB → um campo de texto ("80 no mercado, eu paguei") → "Guardar". Ou por voz, pelo Atalho do iPhone.
+2. Grava em `capturas` e fecha; a interpretação preenche a sugestão em segundo plano.
+3. Card "N gastos para confirmar" na Home, visível aos dois: **Confirmar** (50/50) em 1 toque ou **Completar** no formulário.
+
+### Registrar gasto (formulário completo, via "Preencher completo")
 1. Usuária toca no ícone do DinDin na tela inicial → PWA abre
 2. Tela principal: saldo no topo, lista do mês abaixo, FAB "+ Gasto" no canto inferior direito
 3. Toca no FAB → modal full-screen sobe com keypad numérico em foco

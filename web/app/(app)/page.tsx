@@ -11,6 +11,7 @@ import { HomeRecentTx, HomeRecentTxSkeleton } from '@/components/home-recent-tx'
 import { HomeTipCategorias } from '@/components/home-tip-categorias'
 import { BottomNav } from '@/components/bottom-nav'
 import { HomeClient } from '@/components/home-client'
+import { FilaRevisar, type CapturaPendente } from '@/components/fila-revisar'
 import { getCasal } from '@/lib/supabase/get-casal'
 
 /* ── Tipos ─────────────────────────────────────────────────── */
@@ -106,7 +107,7 @@ function mesLabel(mesStr: string): string {
 
 /* ── Subcomponentes assíncronos ─────────────────────────────── */
 
-async function BalanceSection({ userId }: { userId: string | null }) {
+async function BalanceSection({ userId, pendentes }: { userId: string | null; pendentes: number }) {
   const supabase = createClient()
 
   const [
@@ -201,6 +202,7 @@ async function BalanceSection({ userId }: { userId: string | null }) {
         detalhe={detalhe}
         imbalance={imbalance}
         dividaLiquida={dividaLiquidaValor > 0 ? dividaLiquida : null}
+        pendentes={pendentes}
       />
       <HomeAcertoBanner
         dividaLiquidaValor={dividaLiquidaValor}
@@ -452,14 +454,36 @@ function RecorrentesSectionSkeleton() {
 
 export default async function HomePage() {
   const supabase = createClient()
-  const [user, casal, categoriasRes] = await Promise.all([
+  const [user, casal, categoriasRes, capturasRes] = await Promise.all([
     getUser(),
     getCasal(),
     supabase.from('categories').select('id, nome, emoji, ordem').eq('ativo', true).order('ordem', { ascending: true }),
+    // Fila "a revisar" do casal (RLS). Mais novas primeiro: a que acabou de entrar fica à vista.
+    supabase
+      .from('capturas')
+      .select('id, texto_original, valor_centavos, categoria_id, pagador_id, criado_por, data_compra, descricao')
+      .eq('status', 'pendente')
+      .order('created_at', { ascending: false }),
   ])
   const currentApelido = casal.meuApelido ?? ''
   const apelidos = casal.apelidos ?? [currentApelido, currentApelido] as [string, string]
   const categorias = (categoriasRes.data ?? []) as { id: number; nome: string; emoji: string; ordem: number }[]
+
+  const apelidoPorId = new Map<string, string>()
+  if (user) apelidoPorId.set(user.id, currentApelido)
+  if (casal.parceiro) apelidoPorId.set(casal.parceiro.id, casal.parceiro.apelido)
+
+  if (capturasRes.error) console.error('[home] capturas:', capturasRes.error.message)
+  const capturas: CapturaPendente[] = (capturasRes.data ?? []).map(c => ({
+    id:              c.id,
+    texto_original:  c.texto_original,
+    valor_centavos:  c.valor_centavos,
+    categoria_id:    c.categoria_id,
+    pagador_apelido: apelidoPorId.get(c.pagador_id) ?? null,
+    autor_apelido:   apelidoPorId.get(c.criado_por) ?? null,
+    data_compra:     c.data_compra,
+    descricao:       c.descricao,
+  }))
 
   return (
     <>
@@ -468,9 +492,17 @@ export default async function HomePage() {
         {/* Novidade: gerenciar categorias (dismissível) */}
         <HomeTipCategorias />
 
+        {/* Fila "a revisar" — não renderiza card quando vazia */}
+        <FilaRevisar
+          capturas={capturas}
+          categorias={categorias}
+          currentApelido={currentApelido}
+          apelidos={apelidos}
+        />
+
         {/* Balance + Acerto Banner */}
         <Suspense fallback={<HomeBalanceCardSkeleton />}>
-          <BalanceSection userId={user?.id ?? null} />
+          <BalanceSection userId={user?.id ?? null} pendentes={capturas.length} />
         </Suspense>
 
         {/* Insight */}

@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { CapturaSheet } from '@/components/captura-sheet'
 import { NovoGastoModal } from '@/components/novo-gasto-modal'
 import type { Categoria } from '@/components/novo-gasto-modal'
 import { Toast } from '@/components/toast'
@@ -19,14 +20,16 @@ type Props = {
 export function HomeClient({ currentApelido, apelidos, hideBottomNav = false, categorias }: Props) {
   const router = useRouter()
   const [modalOpen, setModalOpen] = useState(false)
+  const [capturaOpen, setCapturaOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  // Abre o modal automaticamente quando a URL tem ?modal=novo-gasto
-  // (usado pela notificação push diária)
+  // ?modal=novo-gasto (push diário) abre o formulário; ?modal=captura, a captura rápida
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('modal') === 'novo-gasto') {
-      setModalOpen(true)
+    const modal = params.get('modal')
+    if (modal === 'novo-gasto' || modal === 'captura') {
+      if (modal === 'captura') setCapturaOpen(true)
+      else setModalOpen(true)
       // Limpa o param da URL sem recarregar a página
       const url = new URL(window.location.href)
       url.searchParams.delete('modal')
@@ -55,12 +58,21 @@ export function HomeClient({ currentApelido, apelidos, hideBottomNav = false, ca
         categorias={categorias}
       />
 
+      {capturaOpen && (
+        <CapturaSheet
+          onClose={() => setCapturaOpen(false)}
+          onGuardado={() => handleSuccess('📝 Guardado')}
+          onInterpretado={() => router.refresh()}
+          onPreencherCompleto={() => { setCapturaOpen(false); setModalOpen(true) }}
+        />
+      )}
+
       {toast && <Toast message={toast} onDismiss={dismissToast} />}
 
       {!hideBottomNav && <BottomNav />}
 
-      {/* FAB flutuante para adicionar gasto — oculto enquanto modal está aberto */}
-      {!modalOpen && <Fab onClick={() => setModalOpen(true)} />}
+      {/* FAB abre a captura rápida — oculto enquanto há algo aberto */}
+      {!modalOpen && !capturaOpen && <Fab onClick={() => setCapturaOpen(true)} />}
     </>
   )
 }

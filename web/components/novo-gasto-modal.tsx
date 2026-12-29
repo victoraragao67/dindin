@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatCurrency } from '@/lib/money'
 import { todayBRTStr } from '@/lib/date'
-import { criarGasto, atualizarGasto, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
+import { criarGasto, atualizarGasto, confirmarCaptura, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
 import type { NovoGastoInput, RecorrenteInput } from '@/app/(app)/actions'
 import { useCategorias } from '@/lib/hooks/use-categorias'
 import type { Categoria } from '@/lib/hooks/use-categorias'
@@ -14,6 +14,17 @@ type Divisao = '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
 
 export type RecorrenteInitial = RecorrenteInput & { id: string }
 export type GastoInitial = NovoGastoInput & { id: string }
+/** Captura da fila "a revisar": o que a sugestão não preencheu vem null */
+export type CapturaInitial = {
+  id: string
+  texto_original: string
+  valor_total_centavos: number | null
+  categoria_id: number | null
+  pagador_apelido: string | null
+  parcelas: number
+  data_compra: string
+  descricao: string | null
+}
 
 type Props = {
   open: boolean
@@ -25,6 +36,7 @@ type Props = {
   modo?: 'gasto' | 'recorrente'
   editando?: RecorrenteInitial    // edição de recorrente
   editandoGasto?: GastoInitial    // edição de gasto
+  captura?: CapturaInitial        // revisão de captura (confirma, não recria)
   /** Categorias pré-carregadas do servidor — evita fetch client-side */
   categorias?: Categoria[]
 }
@@ -46,13 +58,13 @@ function labelForDate(dateStr: string): string {
   return `${d}/${m}/${y}`
 }
 
-export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSuccess, modo = 'gasto', editando, editandoGasto, categorias: categoriasProp }: Props) {
+export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSuccess, modo = 'gasto', editando, editandoGasto, captura, categorias: categoriasProp }: Props) {
   const inputRef  = useRef<HTMLInputElement>(null)
   const dateRef   = useRef<HTMLInputElement>(null)
   const isRecorrente = modo === 'recorrente'
   const titulo = isRecorrente
     ? (editando ? 'Editar recorrente' : 'Novo recorrente')
-    : editandoGasto ? 'Editar gasto' : 'Novo gasto'
+    : captura ? 'Completar gasto' : editandoGasto ? 'Editar gasto' : 'Novo gasto'
 
   // ── Categorias dinâmicas ────────────────────────────────────
   const { categorias, loading: loadingCats } = useCategorias(categoriasProp)
@@ -134,6 +146,15 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         if (editandoGasto.parcelas > 1) {
           setAvancadoOpen(true)
         }
+      } else if (captura) {
+        setRawDigits(captura.valor_total_centavos ? String(captura.valor_total_centavos) : '')
+        setCategoriaId(captura.categoria_id)
+        setPagador(captura.pagador_apelido ?? currentApelido)
+        setParcelas(captura.parcelas)
+        setDataCompra(captura.data_compra)
+        setDescricao(captura.descricao ?? '')
+        // Mostra o que foi interpretado além do padrão (à vista, hoje)
+        setAvancadoOpen(captura.parcelas > 1 || captura.data_compra !== todayBRTStr())
       }
       setTimeout(() => inputRef.current?.focus(), 50)
     } else {
@@ -158,14 +179,15 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
       setConfirmParcelas(false)
       setSaving(false)
     }
-  }, [open, currentApelido, editando])
+  }, [open, currentApelido, editando, captura])
 
   // Seleciona a primeira categoria assim que a lista carrega (apenas se nenhuma já selecionada)
+  // Na revisão de captura não: categoria que faltou precisa ser escolhida, não presumida
   useEffect(() => {
-    if (categorias.length > 0 && categoriaId === null) {
+    if (categorias.length > 0 && categoriaId === null && !captura) {
       setCategoriaId(categorias[0].id)
     }
-  }, [categorias, categoriaId])
+  }, [categorias, categoriaId, captura])
 
   // Reseta campos de split quando o valor total muda (evita valores inválidos)
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -248,7 +270,9 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         data_compra: dataCompra,
         descricao: descricao.trim() || null,
       }
-      result = editandoGasto
+      result = captura
+        ? await confirmarCaptura(captura.id, gastoPayload)
+        : editandoGasto
         ? await atualizarGasto(editandoGasto.id, gastoPayload)
         : await criarGasto(gastoPayload)
     }
@@ -299,6 +323,10 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         </div>
 
         <div className="px-4 py-5 space-y-6 pb-8">
+
+          {captura && (
+            <p className="text-sm break-words" style={{ color: 'var(--muted)' }}>“{captura.texto_original}”</p>
+          )}
 
           {/* Valor */}
           <div>

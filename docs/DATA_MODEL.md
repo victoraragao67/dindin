@@ -134,6 +134,14 @@ Idempotência: index único em `(recurring_template_id, EXTRACT(YEAR FROM data_c
 | nota | text | "PIX do mês", "acerto da viagem" |
 | created_at | timestamptz | |
 
+### `capturas` (migration 048)
+Fila "a revisar". **Não é gasto**: só vira `expense` pela função `confirmar_captura`, atômica. RLS por casal; os dois veem e confirmam.
+
+Guarda `texto_original`, `canal` (`app` | `atalho`), `status` (`pendente` | `confirmada` | `descartada`), a sugestão (valor, categoria, pagador, data, descrição; tudo opcional menos a data), `interpretado_por` (`llm` | `regra` | `nenhum`) e o `expense_id` gerado.
+
+### `captura_tokens` (migration 048)
+Token do Atalho do iPhone. Só o SHA-256, um ativo por pessoa. Sem policies: acesso apenas via `service_role`.
+
 ### `insights` (Fase 2)
 | Coluna | Tipo | Notas |
 |---|---|---|
