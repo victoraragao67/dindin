@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
 import { getUser } from '@/lib/supabase/get-user'
 import { getCasal } from '@/lib/supabase/get-casal'
@@ -5,10 +6,21 @@ import { createClient } from '@/lib/supabase/server'
 import { ThemeProvider } from '@/components/theme-provider'
 import { MenuSheet } from '@/components/menu-sheet'
 import { PullToRefresh } from '@/components/pull-to-refresh'
+import { EsqueletoApp } from '@/components/esqueleto-app'
 
 type Tema = 'light' | 'dark'
 
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
+// O layout espera usuário, casal e tema. Sem este Suspense, nada é enviado até
+// lá e a tela fica em branco: o loading.tsx só cobre a página, não o layout.
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<EsqueletoApp comTopo />}>
+      <AppShell>{children}</AppShell>
+    </Suspense>
+  )
+}
+
+async function AppShell({ children }: { children: React.ReactNode }) {
   const user = await getUser()
 
   if (!user) {
@@ -27,24 +39,16 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     redirect('/bloqueado')
   }
 
-  // Busca preferência de tema do usuário + nome do casal (p/ o menu)
+  // Tema do usuário + nome do casal (p/ o menu), em paralelo
   const supabase = createClient()
-  let tema: Tema = 'light'
-  if (user?.email) {
-    const { data } = await supabase
-      .from('users')
-      .select('tema')
-      .eq('email', user.email)
-      .maybeSingle()
-    if (data?.tema === 'dark') tema = 'dark'
-  }
-
-  const { data: casalRow } = await supabase
-    .from('casais')
-    .select('nome')
-    .eq('id', casal.casalId)
-    .maybeSingle()
-  const nomeCasal = (casalRow?.nome as string | null) ?? null
+  const [temaRes, casalRes] = await Promise.all([
+    user.email
+      ? supabase.from('users').select('tema').eq('email', user.email).maybeSingle()
+      : null,
+    supabase.from('casais').select('nome').eq('id', casal.casalId).maybeSingle(),
+  ])
+  const tema: Tema = temaRes?.data?.tema === 'dark' ? 'dark' : 'light'
+  const nomeCasal = (casalRes.data?.nome as string | null) ?? null
 
   return (
     <ThemeProvider initialTema={tema}>

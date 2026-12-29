@@ -1,17 +1,21 @@
 import type { Metadata, Viewport } from 'next'
-import { Fraunces, DM_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import './globals.css'
 
-const fraunces = Fraunces({
-  subsets: ['latin'],
-  weight: ['300', '600', '700'],
-  style: ['normal', 'italic'],
+// Fontes no repositório: o build não depende da resposta do Google Fonts.
+// Arquivos variáveis, só o subconjunto latin; os pesos são os usados no app.
+const fraunces = localFont({
+  src: [
+    { path: './fonts/Fraunces-latin.woff2',        weight: '600 700', style: 'normal' },
+    { path: './fonts/Fraunces-latin-italic.woff2', weight: '300',     style: 'italic' },
+  ],
   variable: '--font-fraunces',
+  adjustFontFallback: 'Times New Roman',
 })
 
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600'],
+const dmSans = localFont({
+  src: './fonts/DMSans-latin.woff2',
+  weight: '400 600',
   variable: '--font-dm-sans',
 })
 
