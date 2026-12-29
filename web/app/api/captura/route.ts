@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { separarGastos } from '@/lib/captura/escopo'
 import { processarCaptura } from '@/lib/captura/processar'
 import { hashToken, tokenDoHeader } from '@/lib/captura/token'
 import { formatCurrency } from '@/lib/money'
@@ -69,37 +70,52 @@ export async function POST(request: Request) {
   }
   if ((count ?? 0) >= LIMITE_DIARIO) return erro(429, 'Limite de hoje atingido. Registre pelo app.')
 
+  const { data: categorias } = await db
+    .from('categories')
+    .select('id, nome, aliases')
+    .eq('casal_id', membro.casal_id)
+    .eq('ativo', true)
+
+  // De quem é cada gasto se decide aqui, antes de gravar. Sem indicação, do casal.
+  const gastos = separarGastos(corpo.data.texto, 'casal', categorias ?? [])
+
   // Grava primeiro: a captura não pode se perder por causa da IA
-  const { data: captura, error } = await db
+  const { data: capturas, error } = await db
     .from('capturas')
-    .insert({
+    .insert(gastos.map(g => ({
       casal_id:       membro.casal_id,
       criado_por:     tokenRow.user_id,
-      canal:          'atalho',
-      texto_original: corpo.data.texto,
+      canal:          'atalho' as const,
+      texto_original: g.texto,
+      escopo:         g.escopo,
       data_compra:    hoje,
-    })
-    .select('id, casal_id, criado_por, texto_original')
-    .single()
+    })))
+    .select('id, casal_id, criado_por, canal, escopo, texto_original')
 
-  if (error || !captura) {
-    console.error('[api/captura] insert:', error?.message)
+  if (error || !capturas?.length) {
+    console.error('[api/captura] insert:', error?.code)
     return erro(500, 'Não consegui guardar. Tente de novo.')
   }
 
-  const [sugestao] = await Promise.all([
-    processarCaptura(db, captura).catch(() => null),
+  const [lidas] = await Promise.all([
+    Promise.all(capturas.map(async c => {
+      const r = await processarCaptura(db, c).catch(() => null)
+      return (r ?? [null]).map(g => ({ escopo: c.escopo, valor: g?.valor_centavos ?? null, categoria: g?.categoria_id ?? null }))
+    })),
     db.from('captura_tokens').update({ ultimo_uso: new Date().toISOString() }).eq('id', tokenRow.id),
   ])
   revalidatePath('/painel')
 
-  let mensagem = 'Guardado. Falta o valor: complete no DinDin.'
-  if (sugestao?.valor_centavos) {
-    mensagem = `Guardado: ${formatCurrency(sugestao.valor_centavos).replace(/\u00a0/g, ' ')}`
-    if (sugestao.categoria_id) {
-      const { data: cat } = await db.from('categories').select('nome').eq('id', sugestao.categoria_id).maybeSingle()
-      if (cat) mensagem += ` em ${cat.nome}`
-    }
-  }
+  const itens = lidas.flat().map(g => {
+    if (!g.valor) return 'um sem valor, complete no DinDin'
+    const nome = categorias?.find(c => c.id === g.categoria)?.nome
+    return formatCurrency(g.valor).replace(/\u00a0/g, ' ')
+      + (nome ? ` em ${nome}` : '')
+      + (g.escopo === 'pessoal' ? ', só seu' : '')
+  })
+  const mensagem = itens.length > 1
+    ? `Guardei ${itens.length} gastos: ${itens.join('; ')}`
+    : lidas.flat()[0].valor ? `Guardado: ${itens[0]}`
+    : 'Guardado. Falta o valor: complete no DinDin.'
   return Response.json({ ok: true, mensagem })
 }

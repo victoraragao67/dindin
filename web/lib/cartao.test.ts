@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { lerCartao, proximaDivisao, respostaDeValor, textoPrivacidade } from './cartao'
+import type { DadosCasca } from './casca'
+import { novoItem, type ItemFila } from './fila-local'
+
+const ana = { id: 'ana', apelido: 'Ana' }, beto = { id: 'beto', apelido: 'Beto' }
+const dados: DadosCasca = {
+  eu: ana, parceiro: beto, parceiroAdmin: false, tema: 'light', pendentes: [], saldo: null, em: '2026-12-29T12:00:00Z',
+  categorias: [{ id: 1, nome: 'Mercado', aliases: [], emoji: '🛒', ordem: 1 }],
+}
+const ler = (texto: string, extra: Partial<ItemFila> = {}) =>
+  lerCartao(novoItem('a', texto, '2026-12-29', 'ana', 1, extra), dados)
+
+describe('lerCartao', () => {
+  it('registra o que está na tela', () => {
+    expect(ler('80 no mercado').gasto).toEqual({
+      valor_total_centavos: 8000, categoria_id: 1, pagador_apelido: 'Ana', parcelas: 1, divisao: '50_50',
+      split_pagador_pct: null, data_compra: '2026-12-29', descricao: '80 no mercado',
+    })
+  })
+  it.each([
+    [{ pagador_id: 'beto' }, 'Beto', '50_50'],
+    [{ deQuem: 'ana' }, 'Ana', 'so_pagador'],
+    [{ deQuem: 'beto' }, 'Ana', 'so_outro'],
+    // "Só Beto" continua do Beto quando troca quem pagou
+    [{ deQuem: 'beto', pagador_id: 'beto' }, 'Beto', 'so_pagador'],
+  ] as const)('%o', (ajuste, pagador_apelido, divisao) => {
+    expect(ler('80 no mercado', { ajuste }).gasto).toMatchObject({ pagador_apelido, divisao })
+  })
+  it('valor respondido completa; parcelado, valor alto e sem categoria vão para o formulário', () => {
+    expect(ler('mercado').gasto).toBeNull()
+    expect(ler('mercado', { ajuste: { valor_centavos: 4500 } }).gasto?.valor_total_centavos).toBe(4500)
+    expect(ler('300 em 3x no mercado')).toMatchObject({ parcelas: 3, gasto: null })
+    expect(ler('5000 no mercado').gasto).toBeNull()
+    expect(ler('80 no dentista').gasto).toBeNull()
+  })
+})
+
+it('divisão alterna 50/50 → só eu → só o outro', () => {
+  expect(proximaDivisao(null, ana, beto)).toBe('ana')
+  expect(proximaDivisao(ana, ana, beto)).toBe('beto')
+  expect(proximaDivisao(beto, ana, beto)).toBeNull()
+})
+
+describe('respostaDeValor', () => {
+  it.each([
+    ['45', { valor_centavos: 4500 }, null],
+    ['foi 45,90', { valor_centavos: 4590 }, null],
+    ['R$ 30 reais', { valor_centavos: 3000 }, null],
+    ['300 em 3x', { valor_centavos: 30000, parcelas: 3 }, null],
+    ['45, só meu', { valor_centavos: 4500 }, { escopo: 'pessoal', duvida: false }],
+    ['45, meu', { valor_centavos: 4500 }, { escopo: 'pessoal', duvida: true }],
+  ])('%s', (texto, ajuste, sinal) => expect(respostaDeValor(texto)).toEqual({ ajuste, sinal }))
+  it.each(['60 na academia', 'na farmácia', '30 e 50', 'ok'])('não é resposta: %s', t => expect(respostaDeValor(t)).toBeNull())
+})
+
+it('só promete "não vê" para quem não alcança o banco', () => {
+  expect(textoPrivacidade(dados)).toBe('Beto não vê')
+  expect(textoPrivacidade({ ...dados, parceiroAdmin: true })).toBe('Não aparece para Beto no app')
+  expect(textoPrivacidade({ parceiro: null, parceiroAdmin: true })).toBe('Só você vê no app')
+})

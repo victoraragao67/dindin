@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  naoEnviado, novoItem, refinarFila, resolvidosFora, subirFila,
+  itemDoServidor, naoEnviado, novoItem, refinarFila, resolvidosFora, subirFila,
   type ApiFila, type Armazem, type ItemFila,
 } from './fila-local'
 import type { Interpretacao } from './captura/regra'
@@ -40,7 +40,11 @@ function servidor() {
       return { ok: { status: linhas.get(i.id) as 'confirmada' } }
     }),
     descartar: vi.fn(async i => { linhas.set(i.id, 'descartada'); return { ok: { status: 'descartada' as const } } }),
-    interpretar: vi.fn(async () => ({ ok: { sugestao: { ...lido, categoria_id: 7, interpretado_por: 'llm' as const } } })),
+    ajustar: vi.fn(async () => ({ ok: { status: 'pendente' as const } })),
+    desfazer: vi.fn(async () => ({ ok: { status: 'desfeita' as const } })),
+    interpretar: vi.fn(async i => ({
+      ok: { gastos: [{ id: i.id, texto: i.texto, sugestao: { ...lido, categoria_id: 7, interpretado_por: 'llm' as const } }] },
+    })),
   }
   return { api, linhas, gastos: () => gastos }
 }
@@ -167,6 +171,76 @@ describe('naoEnviado e resolvidosFora', () => {
   })
   it('não some com item que subiu depois da pergunta', () => {
     const itens = [item('a', { enviado: true }), item('b', { enviado: true }), item('c', { enviado: true })]
-    expect(resolvidosFora(itens, new Set(['a', 'b']), ['a'])).toEqual(['b'])
+    expect(resolvidosFora(itens, new Set(['a', 'b']), [{ id: 'a' }])).toEqual(['b'])
+  })
+})
+
+describe('escopo e ajustes', () => {
+  it('sobe já com o escopo certo, e a troca vai antes da confirmação', async () => {
+    const s = servidor()
+    const ordem: string[] = []
+    const fila = memoria(item('a', { escopo: 'pessoal', versao: 5, decisao: { tipo: 'confirmar', gasto } }))
+    const api: ApiFila = {
+      ...s.api,
+      guardar: async i => { ordem.push(`guardar ${i.escopo}`); return s.api.guardar(i) },
+      ajustar: async i => { ordem.push(`ajustar ${i.escopo}`); return { ok: { status: 'pendente' } } },
+      confirmar: async (i, g) => { ordem.push(`confirmar ${i.escopo}`); return s.api.confirmar(i, g) },
+    }
+    await subirFila(fila, api, ANA)
+    expect(ordem).toEqual(['guardar pessoal', 'ajustar pessoal', 'confirmar pessoal'])
+    expect(fila.ver('a')).toMatchObject({ versaoServidor: 5, feito: 'confirmada' })
+  })
+
+  it('troca feita durante o envio não se perde', async () => {
+    const s = servidor()
+    const fila = memoria(item('a', { enviado: true, versao: 1 }))
+    const ajustar: ApiFila['ajustar'] = async () => {
+      if (fila.ver('a')!.versao === 1) await fila.alterar('a', { escopo: 'pessoal', versao: 2 })
+      return { ok: { status: 'pendente' } }
+    }
+    await subirFila(fila, { ...s.api, ajustar }, ANA)
+    expect(naoEnviado(fila.ver('a')!)).toBe(true)
+    await subirFila(fila, { ...s.api, ajustar }, ANA)
+    expect(naoEnviado(fila.ver('a')!)).toBe(false)
+  })
+
+  it('sem conseguir trocar o escopo, não confirma', async () => {
+    const s = servidor()
+    const fila = memoria(item('a', { enviado: true, escopo: 'pessoal', versao: 1, decisao: { tipo: 'confirmar', gasto } }))
+    await subirFila(fila, { ...s.api, ajustar: async () => ({ falha: 'recusado', erro: 'x' }) }, ANA)
+    expect(s.api.confirmar).not.toHaveBeenCalled()
+    expect(fila.ver('a')).toMatchObject({ decisao: null, feito: null, erro: 'x' })
+  })
+
+  it('desfazer: vale quando o servidor confirma; recusado, continua registrado', async () => {
+    const s = servidor()
+    const pedido = { enviado: true, decisao: { tipo: 'desfazer' as const } }
+    const fila = memoria(item('a', pedido))
+    await subirFila(fila, s.api, ANA)
+    expect(fila.ver('a')?.feito).toBe('desfeita')
+    const outra = memoria(item('a', pedido))
+    await subirFila(outra, { ...s.api, desfazer: async () => ({ falha: 'recusado', erro: 'x' }) }, ANA)
+    expect(outra.ver('a')).toMatchObject({ feito: 'confirmada', decisao: null, erro: 'x' })
+  })
+
+  it('separados pela IA herdam o escopo de agora, no mesmo balão', async () => {
+    const fila = memoria(item('a', { enviado: true, texto: '80 mercado 60 academia', mensagem: '80 mercado 60 academia' }))
+    const interpretar: ApiFila['interpretar'] = async () => {
+      await fila.alterar('a', { escopo: 'pessoal', versao: 9 })
+      return { ok: { escopo: 'casal', gastos: [
+        { id: 'a', texto: '80 mercado', sugestao: lido },
+        { id: 'b', texto: '60 academia', sugestao: { ...lido, valor_centavos: 6000 } },
+      ] } }
+    }
+    await refinarFila(fila, { ...servidor().api, interpretar }, ANA, () => true)
+    expect(fila.ver('a')).toMatchObject({ texto: '80 mercado', escopo: 'pessoal' })
+    // O servidor ainda tem o segundo como do casal: a troca precisa subir
+    expect(fila.ver('b')).toMatchObject({ escopo: 'pessoal', grupo: 'a', mensagem: '80 mercado 60 academia', versao: 9, versaoServidor: 0 })
+  })
+
+  it('captura do servidor vira item já enviado', () => {
+    const i = itemDoServidor({ id: 'x', texto: 'pão', escopo: 'casal', autor: BETO, em: '2026-12-29T12:00:00Z', sugestao: lido }, ANA)
+    expect(i).toMatchObject({ usuario: ANA, autor: BETO, enviado: true, refinado: true, mensagem: 'pão' })
+    expect(naoEnviado(i)).toBe(false)
   })
 })

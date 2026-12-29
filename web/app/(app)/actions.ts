@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
 import { getUser } from '@/lib/supabase/get-user'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { escopoDoTexto, separarGastos, type Escopo } from '@/lib/captura/escopo'
 import { carregarContexto } from '@/lib/captura/processar'
 import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje } from '@/lib/captura/texto'
@@ -27,6 +28,11 @@ const NovoGastoSchema = z.object({
   split_pagador_pct: z.number().min(0).max(100).nullable().default(null),
   data_compra: z.string().nullable().default(null),
   descricao: z.string().max(200).nullable().default(null),
+})
+
+/** Gasto só de quem registrou: sem pagador nem divisão */
+const GastoPessoalSchema = NovoGastoSchema.pick({
+  valor_total_centavos: true, categoria_id: true, parcelas: true, data_compra: true, descricao: true,
 })
 
 const RecorrenteSchema = z.object({
@@ -176,8 +182,13 @@ export async function cancelarGasto(id: string): Promise<ActionResult> {
 
 const TextoCapturaSchema = z.string().trim().min(1, 'Escreva o que você gastou.').max(500, 'Texto muito longo.')
 
-/** Só grava o texto. A interpretação vem depois, em /api/captura/interpretar. */
-export async function criarCaptura(texto: string): Promise<ActionResult> {
+/**
+ * Captura pelo Painel: só grava o texto; a leitura vem depois, em
+ * /api/captura/interpretar. De quem é cada gasto se decide aqui, antes do INSERT.
+ */
+export async function criarCaptura(
+  texto: string,
+): Promise<{ data: { ids: string[]; pessoais: number }; error?: never } | { error: string; data?: never }> {
   const parsed = TextoCapturaSchema.safeParse(texto)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
 
@@ -185,31 +196,39 @@ export async function criarCaptura(texto: string): Promise<ActionResult> {
   if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
 
   const supabase = createClient()
+  const { data: categorias } = await supabase
+    .from('categories').select('id, nome, aliases').eq('casal_id', casal.casalId).eq('ativo', true)
+  const gastos = separarGastos(parsed.data, 'casal', categorias ?? [])
+
   const { data, error } = await supabase
     .from('capturas')
-    .insert({
+    .insert(gastos.map(g => ({
       casal_id: casal.casalId,
       criado_por: user.id,
       canal: 'app',
-      texto_original: parsed.data,
+      texto_original: g.texto,
+      escopo: g.escopo,
       data_compra: todayBRTStr(),
-    })
+    })))
     .select('id')
-    .single()
 
-  if (error) {
-    console.error('[criarCaptura]', error.message)
+  if (error || !data) {
+    console.error('[criarCaptura]', error?.code)
     return { error: 'Erro ao guardar. Tente novamente.' }
   }
 
   revalidatePath('/painel')
-  return { data: { id: data.id } }
+  return { data: { ids: data.map(c => c.id as string), pessoais: gastos.filter(g => g.escopo === 'pessoal').length } }
 }
+
+const EscopoSchema = z.enum(['casal', 'pessoal'])
 
 const GuardarCapturaSchema = z.object({
   id: z.string().uuid(),
   texto: TextoCapturaSchema,
   data: z.string(),
+  /** Ausente só em tela guardada de versão antiga: aí vale o que o texto diz */
+  escopo: EscopoSchema.optional(),
 })
 
 export type CapturaGuardada = {
@@ -217,10 +236,16 @@ export type CapturaGuardada = {
   sugestao: Interpretacao
 }
 
+export type AjusteCaptura = {
+  escopo: Escopo
+  valor_centavos?: number
+  pagador_id?: string
+}
+
 /**
  * Sobe um texto da fila do aparelho. O `id` nasce no aparelho: reenviar o mesmo
  * item não duplica nem mexe no que já está gravado. A leitura por regras é
- * refeita aqui, então nada além de id, texto e dia vem do cliente.
+ * refeita aqui, então nada além de id, texto, dia e escopo vem do cliente.
  */
 export async function guardarCaptura(
   input: z.infer<typeof GuardarCapturaSchema>,
@@ -228,6 +253,7 @@ export async function guardarCaptura(
   const parsed = GuardarCapturaSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
   const { id, texto, data } = parsed.data
+  const escopo = parsed.data.escopo ?? escopoDoTexto(texto) ?? 'casal'
 
   const [user, casal] = await Promise.all([getUser(), getCasal()])
   if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
@@ -246,6 +272,7 @@ export async function guardarCaptura(
       criado_por: user.id,
       canal: 'app',
       texto_original: texto,
+      escopo,
       ...porRegra(ctx),
     }, { onConflict: 'id', ignoreDuplicates: true })
 
@@ -257,13 +284,102 @@ export async function guardarCaptura(
     .maybeSingle()
 
   if (!linha) {
-    console.error('[guardarCaptura]', error?.message ?? 'linha não encontrada')
+    console.error('[guardarCaptura]', error?.code ?? 'linha não encontrada')
     return { error: 'Erro ao guardar. Tente novamente.' }
   }
 
   revalidatePath('/painel')
   const { status, ...sugestao } = linha
   return { data: { status, sugestao } }
+}
+
+const AjusteSchema = z.object({
+  escopo: EscopoSchema,
+  valor_centavos: NovoGastoSchema.shape.valor_total_centavos.optional(),
+  pagador_id: z.string().uuid().optional(),
+})
+
+/**
+ * O que a pessoa mudou no cartão antes de confirmar. Tornar pessoal a captura
+ * que o outro criou é recusado pela RLS.
+ */
+export async function ajustarCaptura(id: string, input: AjusteCaptura): Promise<ActionResult> {
+  const parsed = AjusteSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
+
+  const supabase = createClient()
+  if (parsed.data.pagador_id) {
+    // A RLS de users só mostra o casal
+    const { data: pessoa } = await supabase.from('users').select('id').eq('id', parsed.data.pagador_id).maybeSingle()
+    if (!pessoa) return { error: 'Usuário não encontrado.' }
+  }
+
+  const { data, error } = await supabase
+    .from('capturas')
+    .update(parsed.data)
+    .eq('id', id)
+    .eq('status', 'pendente')
+    .select('id')
+
+  if (error) {
+    console.error('[ajustarCaptura]', error.code)
+    return { error: 'Erro ao mudar. Tente novamente.' }
+  }
+
+  revalidatePath('/painel')
+  if (!data || data.length === 0) return { error: 'Esta anotação já foi resolvida.' }
+  return { data: { id } }
+}
+
+/** Gasto pessoal: vai para gastos_pessoais, que só o dono lê. Nada do casal muda. */
+export async function confirmarCapturaPessoal(id: string, input: z.input<typeof GastoPessoalSchema>): Promise<ActionResult> {
+  const parsed = GastoPessoalSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
+  const g = parsed.data
+
+  const { data, error } = await createClient().rpc('confirmar_captura_pessoal', {
+    p_captura_id: id,
+    p_valor_centavos: g.valor_total_centavos,
+    p_categoria_id: g.categoria_id,
+    p_data_compra: g.data_compra ?? todayBRTStr(),
+    p_descricao: g.descricao,
+    p_parcelas: g.parcelas,
+  })
+
+  if (error) {
+    if (error.message.includes('captura_indisponivel')) return { error: 'Esta anotação já foi resolvida.' }
+    // Só o código: a mensagem do banco pode trazer dado do gasto
+    console.error('[confirmarCapturaPessoal]', error.code)
+    return { error: 'Erro ao confirmar gasto. Tente novamente.' }
+  }
+  return { data: { id: data as string } }
+}
+
+/** "Desfazer" do cartão: cancela o gasto que a captura gerou. Repetir não muda nada. */
+export async function desfazerCaptura(id: string): Promise<ActionResult> {
+  const supabase = createClient()
+  const { data: captura, error } = await supabase
+    .from('capturas').select('escopo, expense_id').eq('id', id).eq('status', 'confirmada').maybeSingle()
+
+  if (error || !captura) {
+    if (error) console.error('[desfazerCaptura]', error.code)
+    return { error: 'Não consegui desfazer. Tente de novo.' }
+  }
+
+  const { data, error: falha } = captura.escopo === 'pessoal'
+    ? await supabase.from('gastos_pessoais').update({ cancelado: true }).eq('captura_id', id).select('id')
+    : await supabase.from('expenses').update({ cancelado: true }).eq('id', captura.expense_id).select('id')
+
+  if (falha || !data?.length) {
+    if (falha) console.error('[desfazerCaptura]', falha.code)
+    return { error: 'Não consegui desfazer. Tente de novo.' }
+  }
+
+  if (captura.escopo === 'casal') {
+    revalidatePath('/painel')
+    revalidatePath('/gastos')
+  }
+  return { data: { id } }
 }
 
 export async function confirmarCaptura(id: string, input: NovoGastoInput): Promise<ActionResult> {

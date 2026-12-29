@@ -25,6 +25,13 @@ export async function deletarCasal(casalId: string) {
 
   const userIds = ((membros ?? []) as { user_id: string }[]).map(m => m.user_id)
 
+  // Primeiro o que aponta para categories: sem isto a chave estrangeira impede a
+  // exclusão. Só apaga; o conteúdo dos gastos pessoais não é lido.
+  if (userIds.length > 0) {
+    await supabase.from('gastos_pessoais').delete().in('user_id', userIds)
+  }
+  await supabase.from('capturas').delete().eq('casal_id', casalId)
+
   // Busca expense IDs para deletar installments primeiro
   const { data: expenses } = await supabase
     .from('expenses')

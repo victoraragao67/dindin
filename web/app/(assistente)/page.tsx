@@ -1,5 +1,5 @@
 import { CHAVE_TEMA } from '@/lib/casca'
-import { Casca } from './casca'
+import { Conversa } from '@/components/assistente/conversa'
 
 /**
  * Tela inicial: página estática, igual para todos e sem dado pessoal. O
@@ -15,7 +15,7 @@ export default function AssistentePage() {
   return (
     <>
       <script dangerouslySetInnerHTML={{ __html: TEMA }} />
-      <Casca />
+      <Conversa />
     </>
   )
 }

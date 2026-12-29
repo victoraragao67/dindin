@@ -135,9 +135,15 @@ Idempotência: index único em `(recurring_template_id, EXTRACT(YEAR FROM data_c
 | created_at | timestamptz | |
 
 ### `capturas` (migration 048)
-Fila "a revisar". **Não é gasto**: só vira `expense` pela função `confirmar_captura`, atômica. RLS por casal; os dois veem e confirmam.
+Fila "a revisar". **Não é gasto**: só vira `expense` pela função `confirmar_captura`, atômica. RLS por casal; os dois veem e confirmam. Desde a 050, `escopo = 'pessoal'` só aparece para quem criou, e o escopo é decidido por regra antes do INSERT, nunca pela IA.
 
 Guarda `texto_original`, `canal` (`app` | `atalho`), `status` (`pendente` | `confirmada` | `descartada`), a sugestão (valor, categoria, pagador, data, descrição; tudo opcional menos a data), `interpretado_por` (`llm` | `regra` | `nenhum`) e o `expense_id` gerado.
+
+### `gastos_pessoais` (migration 050)
+Gasto só de quem registrou. Tabela própria, e não um campo em `expenses`, porque saldo, metas, resumo, insights e pushes leem `expenses`, vários com `service_role`. RLS por `user_id`. Entra só pela função `confirmar_captura_pessoal`. **Nenhuma tela, push, log, prompt ou painel do casal pode ler esta tabela.** `v_meu_mes` soma os pessoais com a parte da pessoa nos gastos do casal.
+
+### `captura_itens` (migration 050)
+Itens da notinha. Herda a RLS da captura; ainda sem uso.
 
 ### `captura_tokens` (migration 048)
 Token do Atalho do iPhone. Só o SHA-256, um ativo por pessoa. Sem policies: acesso apenas via `service_role`.

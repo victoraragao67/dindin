@@ -3,38 +3,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import Link from 'next/link'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
-import { camposPendentes, porRegra, type Interpretacao } from '@/lib/captura/regra'
-import { parcelasDoTexto } from '@/lib/captura/texto'
-import { CHAVE_TEMA, registrarAbertura, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
+import { separarGastos, type Escopo } from '@/lib/captura/escopo'
+import { camposPendentes } from '@/lib/captura/regra'
+import { divisaoDe, lerCartao, respostaDeValor, textoPrivacidade } from '@/lib/cartao'
+import { CHAVE_ESCOPO, CHAVE_TEMA, registrarAbertura, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
-  apiFila, filaLocal, guardarDados, lerUltimosDados, naoEnviado, novoItem, refinarFila, resolvidosFora, subirFila,
-  type ItemFila,
+  apiFila, filaLocal, guardarDados, itemDoServidor, lerUltimosDados, naoEnviado, novoItem, refinarFila, resolvidosFora,
+  subirFila, type Ajuste, type ItemFila,
 } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
 import { criarSincronizador } from '@/lib/sincronizador'
-import { Cartao } from './cartao'
+import { CartaoGasto } from './cartao-gasto'
+import { Compositor } from './compositor'
+import { IconeExemplo, IconePainel } from './icones'
 
 type ModalProps = Parameters<typeof ModalTipo>[0]
-type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial }
+type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; item?: ItemFila }
 
 const TENTAR_DE_NOVO_MS = 30_000
 /** De quanto em quanto tempo o "há X min" é refeito */
 const RELOGIO_MS = 30_000
 let jaMediu = false
 
-/** Leitura que vale: a do servidor, ou as regras aqui mesmo enquanto ela não vem. */
-function leitura(item: ItemFila, dados: DadosCasca | null): Interpretacao {
-  return item.sugestao ?? porRegra({
-    texto: item.texto,
-    hoje: item.data,
-    categorias: dados?.categorias ?? [],
-    eu: dados?.eu ?? { id: '', apelido: '' },
-    parceiro: dados?.parceiro ?? null,
-  })
-}
-
-export function Casca() {
+export function Conversa() {
   const campo  = useRef<HTMLInputElement>(null)
   const fim    = useRef<HTMLDivElement>(null)
   // Valor atual para as funções assíncronas, sem depender do render
@@ -47,6 +39,7 @@ export function Casca() {
   const [agora, setAgora]     = useState(0)
   const [semRede, setSemRede] = useState(false)
   const [aviso, setAviso]     = useState('')
+  const [escopo, setEscopo]   = useState<Escopo>('casal')
   const [formulario, setFormulario] = useState<Formulario | null>(null)
 
   const usar = useCallback((d: DadosCasca) => {
@@ -106,7 +99,8 @@ export function Casca() {
     const fim = await subirFila({
       ...filaLocal,
       alterar: async (id, m) => {
-        if (m.feito === 'confirmada') confirmou = true
+        // Desfazer também muda o saldo
+        if (m.feito === 'confirmada' || m.feito === 'desfeita') confirmou = true
         await filaLocal.alterar(id, m)
         await mostrar()
       },
@@ -144,19 +138,20 @@ export function Casca() {
 
   /* ── Formulário completo, carregado só quando precisa ───────── */
 
-  const abrirFormulario = useCallback(async (captura?: CapturaInitial) => {
+  const abrirFormulario = useCallback(async (captura?: CapturaInitial, item?: ItemFila) => {
     try {
       const { NovoGastoModal } = await import('@/components/novo-gasto-modal')
-      setFormulario({ Modal: NovoGastoModal, captura })
+      setFormulario({ Modal: NovoGastoModal, captura, item })
     } catch {
       // Sem rede, ou a casca guardada é de uma versão que já saiu do ar
-      if (navigator.onLine) window.location.assign(captura ? '/painel' : '/painel?modal=novo-gasto')
+      if (navigator.onLine) window.location.assign(captura ? '/' : '/painel?modal=novo-gasto')
       else setAviso('Sem internet para abrir o formulário. Escreva aqui que eu guardo.')
     }
   }, [])
 
   useEffect(() => {
     setPronto(true)
+    try { if (localStorage.getItem(CHAVE_ESCOPO) === 'pessoal') setEscopo('pessoal') } catch {}
     // Só a abertura de verdade: voltar do Painel não conta
     const abriu = performance.getEntriesByType('navigation')[0]
     if (!jaMediu && abriu && new URL(abriu.name).pathname === '/' && document.visibilityState === 'visible') {
@@ -180,7 +175,7 @@ export function Casca() {
         for (const id of feitos) await filaLocal.apagar(id)
         // O último retrato do servidor ainda contava estes como pendentes
         if (guardados && feitos.length) {
-          const pendentes = guardados.pendentes.filter(id => !feitos.includes(id))
+          const pendentes = guardados.pendentes.filter(p => !feitos.includes(p.id))
           usar({ ...guardados, pendentes })
           await guardarDados({ ...guardados, pendentes })
         }
@@ -217,55 +212,115 @@ export function Casca() {
     }
   }, [abrirFormulario, mostrar, sincronizar, usar])
 
-  useEffect(() => { fim.current?.scrollIntoView({ block: 'end' }) }, [itens.length])
+  // Em cima, o que falta confirmar e não nasceu nesta conversa; depois, a conversa
+  const naFila = new Set(itens.map(i => i.id))
+  const doServidor = [
+    ...itens.filter(i => i.autor),
+    ...(dados?.pendentes ?? []).filter(p => !naFila.has(p.id)).map(p => itemDoServidor(p, dados!.eu.id)),
+  ].sort((a, b) => a.criadoEm - b.criadoEm)
+  const daConversa = itens.filter(i => !i.autor)
+  const ultimo = daConversa[daConversa.length - 1]
+
+  useEffect(() => { if (daConversa.length) fim.current?.scrollIntoView({ block: 'end' }) }, [daConversa.length])
 
   /* ── Ações ──────────────────────────────────────────────────── */
 
-  async function enviar(e: React.FormEvent) {
-    e.preventDefault()
-    const texto = campo.current?.value.trim()
+  async function enviar(texto: string) {
     if (!texto) return
-    const item = novoItem(crypto.randomUUID(), texto, todayBRTStr(), dadosRef.current?.eu.id ?? null, Date.now())
+    const agoraMs = Date.now()
+    const usuario = dadosRef.current?.eu.id ?? null
+    const limpar = () => {
+      if (campo.current) campo.current.value = ''
+      setAviso('')
+    }
+
+    // "Anotei. Quanto foi?" → a resposta completa a mesma anotação
+    if (ultimo && !ultimo.feito && !ultimo.decisao && lerCartao(ultimo, dados).valor === null) {
+      const resposta = respostaDeValor(texto)
+      if (resposta) {
+        if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
+        return
+      }
+    }
+
+    const grupo = crypto.randomUUID()
+    const gastos = separarGastos(texto, escopo, dadosRef.current?.categorias ?? [])
     try {
-      await filaLocal.guardar(item)
+      for (const [k, g] of Array.from(gastos.entries())) {
+        await filaLocal.guardar(novoItem(
+          k === 0 ? grupo : crypto.randomUUID(), g.texto, todayBRTStr(), usuario, agoraMs + k / 1000,
+          { escopo: g.escopo, duvida: g.duvida, grupo, mensagem: texto },
+        ))
+      }
     } catch (err) {
       console.error('[casca] guardar:', err)
       setAviso('Não consegui guardar neste aparelho. Seu texto continua no campo.')
       return
     }
-    if (campo.current) campo.current.value = ''
-    setAviso('')
+    limpar()
     await mostrar()
     sincronizar(false)
   }
 
-  async function decidir(id: string, mudanca: Partial<ItemFila>) {
+  /** Muda o item e sobe. O que veio do servidor entra na fila no primeiro toque. */
+  async function decidir(item: ItemFila, mudanca: Partial<ItemFila>): Promise<boolean> {
     try {
-      await filaLocal.alterar(id, { erro: null, ...mudanca })
+      if (!itens.some(i => i.id === item.id)) await filaLocal.guardar(item)
+      await filaLocal.alterar(item.id, { erro: null, ...mudanca })
       await mostrar()
       sincronizar(false)
+      return true
     } catch (err) {
       console.error('[casca] decidir:', err)
       setAviso('Não consegui guardar neste aparelho. Tente de novo.')
+      return false
     }
   }
 
+  const ajustar = (item: ItemFila, { escopo: novo, duvida = false, ajuste }: { escopo?: Escopo; duvida?: boolean; ajuste?: Ajuste }) => decidir(item, {
+    versao: Date.now(),
+    ...(novo && { escopo: novo, duvida }),
+    ...(ajuste && { ajuste: { ...item.ajuste, ...ajuste } }),
+  })
+
+  function trocarEscopo(e: Escopo) {
+    setEscopo(e)
+    try { localStorage.setItem(CHAVE_ESCOPO, e) } catch {}
+  }
+
   function completar(item: ItemFila) {
-    const lido = leitura(item, dados)
-    const pessoa = [dados?.eu, dados?.parceiro].find(p => p?.id === lido.pagador_id)
+    const c = lerCartao(item, dados)
     void abrirFormulario({
       id: item.id,
       texto_original: item.texto,
-      valor_total_centavos: lido.valor_centavos,
-      categoria_id: dados?.categorias.some(c => c.id === lido.categoria_id) ? lido.categoria_id : null,
-      pagador_apelido: pessoa?.apelido ?? null,
-      parcelas: parcelasDoTexto(item.texto) ?? 1,
-      data_compra: lido.data_compra,
-      descricao: lido.descricao ?? item.texto.slice(0, 200),
-    })
+      valor_total_centavos: c.valor,
+      categoria_id: c.categoria?.id ?? null,
+      pagador_apelido: c.pagador?.apelido ?? null,
+      parcelas: c.parcelas,
+      divisao: divisaoDe(c.pagador, c.deQuem),
+      data_compra: c.lido.data_compra,
+      descricao: c.lido.descricao ?? item.texto.slice(0, 200),
+      ...(item.escopo === 'pessoal' && { pessoal: textoPrivacidade(dados) }),
+    }, item)
   }
 
-  const doServidor = dados ? dados.pendentes.filter(id => !itens.some(i => i.id === id)).length : 0
+  const cartao = (item: ItemFila) => (
+    <CartaoGasto
+      item={item}
+      dados={dados}
+      semRede={semRede}
+      perguntando={item === ultimo}
+      onAjustar={m => ajustar(item, m)}
+      onConfirmar={gasto => decidir(item, { decisao: { tipo: 'confirmar', gasto } })}
+      onCompletar={() => completar(item)}
+      onDescartar={() => decidir(item, { decisao: { tipo: 'descartar' } })}
+      onDesfazer={() => decidir(item, { feito: null, decisao: { tipo: 'desfazer' } })}
+      onTentar={() => sincronizar(false)}
+    />
+  )
+
+  const parceiro = dados?.parceiro?.apelido
+  const exemplos = ['80 no mercado', `${parceiro ? `${parceiro} pagou ` : ''}45,90 de uber ontem`, '60 na academia, só meu']
   const Modal = formulario?.Modal
 
   return (
@@ -279,46 +334,55 @@ export function Casca() {
           prefetch={false}
           className="flex h-11 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition-opacity active:opacity-70"
           style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6" /></svg>
-          Painel
-        </Link>
+        ><IconePainel />Painel</Link>
       </header>
 
       <main className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-4 pt-1">
-        {dados && (
-          <div className="space-y-2 text-sm">
-            <Saldo dados={dados} agora={agora} />
-            {doServidor > 0 && (
-              <Link href="/painel" prefetch={false} className="flex min-h-[44px] items-center font-semibold underline">
-                {doServidor === 1 ? '1 gasto para confirmar no Painel' : `${doServidor} gastos para confirmar no Painel`}
-              </Link>
-            )}
-          </div>
+        {dados && <Saldo dados={dados} agora={agora} />}
+
+        {doServidor.length > 0 && (
+          <section aria-label="Para confirmar" className="flex shrink-0 flex-col gap-3.5">
+            <h2 className="text-base font-semibold">Para confirmar</h2>
+            {doServidor.map(item => (
+              <div key={item.id} className="space-y-2">
+                <p className="text-sm [overflow-wrap:anywhere]" style={{ color: 'var(--muted)' }}>
+                  {item.autor === dados?.eu.id ? 'Você' : parceiro} anotou: “{item.mensagem}”
+                </p>
+                {cartao(item)}
+              </div>
+            ))}
+          </section>
         )}
 
-        {itens.length === 0 ? (
-          <div className="mt-auto space-y-2">
-            <p className="text-4xl font-semibold leading-[1.1] tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
-              {dados?.eu.apelido ? `Oi, ${dados.eu.apelido}. ` : ''}O que você gastou hoje?
-            </p>
-            <p className="text-base" style={{ color: 'var(--muted)' }}>Escreva do seu jeito, como “80 no mercado”.</p>
+        {daConversa.length === 0 ? (
+          <div className="mt-auto space-y-5">
+            <div className="space-y-2">
+              <p className="text-4xl font-semibold leading-[1.1] tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
+                {dados?.eu.apelido ? `Oi, ${dados.eu.apelido}. ` : ''}O que você gastou hoje?
+              </p>
+              <p className="text-base" style={{ color: 'var(--muted)' }}>Do casal ou só seu. Escreva do seu jeito.</p>
+            </div>
+            <ul aria-label="Exemplos" className="divide-y divide-[var(--border)] overflow-hidden rounded-[20px] border" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
+              {exemplos.map(ex => (
+                <li key={ex}>
+                  <button
+                    type="button"
+                    onClick={() => { if (campo.current) { campo.current.value = ex; campo.current.focus() } }}
+                    className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 text-left text-[15px] transition-opacity active:opacity-70"
+                  >{ex}<IconeExemplo /></button>
+                </li>
+              ))}
+            </ul>
           </div>
-        ) : itens.map(item => (
+        ) : daConversa.map((item, k) => (
           <div key={item.id} className="flex shrink-0 flex-col gap-3.5">
-            <p
-              className="max-w-[280px] self-end rounded-[20px] rounded-br-md px-4 py-3 text-base text-white [overflow-wrap:anywhere]"
-              style={{ background: 'var(--acao)' }}
-            >{item.texto}</p>
-            <Cartao
-              item={item}
-              lido={leitura(item, dados)}
-              dados={dados}
-              semRede={semRede}
-              onConfirmar={gasto => decidir(item.id, { decisao: { tipo: 'confirmar', gasto } })}
-              onCompletar={() => completar(item)}
-              onDescartar={() => decidir(item.id, { decisao: { tipo: 'descartar' } })}
-            />
+            {daConversa[k - 1]?.grupo !== item.grupo && (
+              <p
+                className="max-w-[280px] self-end rounded-[20px] rounded-br-md px-4 py-3 text-base text-white [overflow-wrap:anywhere]"
+                style={{ background: 'var(--acao)' }}
+              >{item.mensagem}</p>
+            )}
+            {cartao(item)}
           </div>
         ))}
         <div ref={fim} />
@@ -326,32 +390,7 @@ export function Casca() {
 
       {aviso && <p role="alert" className="px-5 pb-2 text-sm" style={{ color: 'var(--erro)' }}>{aviso}</p>}
 
-      <form
-        onSubmit={enviar}
-        className="mx-4 flex shrink-0 items-center gap-2 rounded-full border border-[var(--border)] p-1.5 pl-4 focus-within:border-[var(--acao)]"
-        style={{ background: 'var(--card)', marginBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
-      >
-        {/* Não controlado: o que for digitado antes de o React ligar não se perde */}
-        <input
-          ref={campo}
-          type="text"
-          aria-label="O que você gastou"
-          placeholder="80 no mercado"
-          maxLength={500}
-          autoComplete="off"
-          enterKeyHint="send"
-          className="h-12 min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-[var(--muted)]"
-        />
-        <button
-          type="submit"
-          aria-label="Enviar"
-          disabled={!pronto}
-          className="grid h-[52px] w-[52px] shrink-0 place-items-center rounded-full text-white transition-opacity active:opacity-70"
-          style={{ background: 'var(--acao)' }}
-        >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-        </button>
-      </form>
+      <Compositor campo={campo} pronto={pronto} escopo={escopo} onEscopo={trocarEscopo} onEnviar={enviar} />
 
       {Modal && dados && (
         <Modal
@@ -362,9 +401,9 @@ export function Casca() {
           categorias={dados.categorias}
           captura={formulario?.captura}
           onSuccess={() => {
-            const id = formulario?.captura?.id
+            const item = formulario?.item
             setFormulario(null)
-            if (id) void decidir(id, { feito: 'confirmada' })
+            if (item) void decidir(item, { feito: 'confirmada' })
             sincronizar(true)
           }}
         />
@@ -381,7 +420,7 @@ function Saldo({ dados, agora }: { dados: DadosCasca; agora: number }) {
       ? `Você deve ${formatCurrency(s.valor)} para ${s.credorApelido}`
       : `${s.devedorApelido} deve ${formatCurrency(s.valor)} para você`
   return (
-    <p style={{ color: 'var(--muted)' }}>
+    <p className="text-sm" style={{ color: 'var(--muted)' }}>
       <span className="font-semibold" style={{ color: 'var(--ink)' }}>{texto}</span> · {tempoDesde(dados.em, agora)}
     </p>
   )

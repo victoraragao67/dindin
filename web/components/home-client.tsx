@@ -61,7 +61,7 @@ export function HomeClient({ currentApelido, apelidos, hideBottomNav = false, ca
       {capturaOpen && (
         <CapturaSheet
           onClose={() => setCapturaOpen(false)}
-          onGuardado={() => handleSuccess('📝 Guardado')}
+          onGuardado={pessoais => handleSuccess(pessoais > 0 ? '📝 Guardado. O que é só seu está na conversa.' : '📝 Guardado')}
           onInterpretado={() => router.refresh()}
           onPreencherCompleto={() => { setCapturaOpen(false); setModalOpen(true) }}
         />

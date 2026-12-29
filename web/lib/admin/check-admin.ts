@@ -6,6 +6,12 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? '')
   .map(e => e.trim().toLowerCase())
   .filter(Boolean)
 
+/** null = não dá para saber (lista vazia ou e-mail desconhecido) */
+export function ehAdmin(email: string | null | undefined): boolean | null {
+  if (ADMIN_EMAILS.length === 0 || !email) return null
+  return ADMIN_EMAILS.includes(email.toLowerCase())
+}
+
 /**
  * requireAdmin — verifica se o usuário autenticado é admin.
  * Se não for, redireciona para / silenciosamente (sem 403 explícito).
@@ -14,7 +20,7 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? '')
 export async function requireAdmin() {
   const user = await getUser()
 
-  if (!user || !ADMIN_EMAILS.includes(user.email?.toLowerCase() ?? '')) {
+  if (!user || !ehAdmin(user.email)) {
     redirect('/')
   }
 

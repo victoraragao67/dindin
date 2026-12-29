@@ -5,7 +5,8 @@ import { criarCaptura } from '@/app/(app)/actions'
 
 type Props = {
   onClose: () => void
-  onGuardado: () => void
+  /** Quantos ficaram só para quem escreveu: não aparecem no Painel */
+  onGuardado: (pessoais: number) => void
   /** Chamado quando a sugestão da IA termina (a tela pode atualizar a fila) */
   onInterpretado: () => void
   onPreencherCompleto: () => void
@@ -40,13 +41,15 @@ export function CapturaSheet({ onClose, onGuardado, onInterpretado, onPreencherC
       }
       // Interpreta em segundo plano; keepalive segue mesmo se o app fechar.
       // Se falhar, a captura continua na fila para completar à mão.
-      fetch('/api/captura/interpretar', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: result.data.id }),
-        keepalive: true,
-      }).then(onInterpretado).catch(() => {})
-      onGuardado()
+      for (const id of result.data.ids) {
+        fetch('/api/captura/interpretar', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+          keepalive: true,
+        }).then(onInterpretado).catch(() => {})
+      }
+      onGuardado(result.data.pessoais)
       onClose()
     } catch {
       setErro('Sem conexão. Seu texto continua aqui, tente de novo.')

@@ -1,7 +1,10 @@
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
-import { confirmarCaptura, descartarCaptura, guardarCaptura, type NovoGastoInput } from '@/app/(app)/actions'
+import {
+  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, desfazerCaptura, descartarCaptura, guardarCaptura,
+  type NovoGastoInput,
+} from '@/app/(app)/actions'
 
 /**
  * POST /api/captura/fila — recebe a fila do aparelho.
@@ -16,11 +19,17 @@ import { confirmarCaptura, descartarCaptura, guardarCaptura, type NovoGastoInput
 export const dynamic = 'force-dynamic'
 
 const base = { usuario: z.string().uuid(), id: z.string().uuid() }
+const escopo = z.enum(['casal', 'pessoal'])
 const Corpo = z.discriminatedUnion('acao', [
-  z.object({ acao: z.literal('guardar'), ...base, texto: z.string(), data: z.string() }),
-  // `gasto` é validado por confirmarCaptura
-  z.object({ acao: z.literal('confirmar'), ...base, gasto: z.custom<NovoGastoInput>(v => typeof v === 'object' && v !== null) }),
+  z.object({ acao: z.literal('guardar'), ...base, texto: z.string(), data: z.string(), escopo: escopo.optional() }),
+  z.object({
+    acao: z.literal('ajustar'), ...base, escopo,
+    valor_centavos: z.number().optional(), pagador_id: z.string().optional(),
+  }),
+  // `gasto` é validado pela action
+  z.object({ acao: z.literal('confirmar'), ...base, escopo: escopo.default('casal'), gasto: z.custom<NovoGastoInput>(v => typeof v === 'object' && v !== null) }),
   z.object({ acao: z.literal('descartar'), ...base }),
+  z.object({ acao: z.literal('desfazer'), ...base }),
 ])
 
 export async function POST(request: Request) {
@@ -33,17 +42,30 @@ export async function POST(request: Request) {
   if (pedido.usuario !== user.id) return Response.json({ erro: 'Outra conta.' }, { status: 409 })
 
   if (pedido.acao === 'guardar') {
-    const r = await guardarCaptura({ id: pedido.id, texto: pedido.texto, data: pedido.data })
+    const r = await guardarCaptura({ id: pedido.id, texto: pedido.texto, data: pedido.data, escopo: pedido.escopo })
     return r.error !== undefined
       ? Response.json({ erro: r.error }, { status: 422 })
       : Response.json(r.data)
   }
 
-  const r = pedido.acao === 'confirmar'
-    ? await confirmarCaptura(pedido.id, pedido.gasto)
-    : await descartarCaptura(pedido.id)
+  if (pedido.acao === 'desfazer') {
+    const r = await desfazerCaptura(pedido.id)
+    return r.error !== undefined
+      ? Response.json({ erro: r.error }, { status: 422 })
+      : Response.json({ status: 'desfeita' })
+  }
+
+  const r = pedido.acao === 'ajustar'
+    ? await ajustarCaptura(pedido.id, {
+        escopo: pedido.escopo, valor_centavos: pedido.valor_centavos, pagador_id: pedido.pagador_id,
+      })
+    : pedido.acao === 'descartar' ? await descartarCaptura(pedido.id)
+    : pedido.escopo === 'pessoal' ? await confirmarCapturaPessoal(pedido.id, pedido.gasto)
+    : await confirmarCaptura(pedido.id, pedido.gasto)
   if (r.error === undefined) {
-    return Response.json({ status: pedido.acao === 'confirmar' ? 'confirmada' : 'descartada' })
+    return Response.json({
+      status: { ajustar: 'pendente', confirmar: 'confirmada', descartar: 'descartada' }[pedido.acao],
+    })
   }
 
   // A resposta anterior pode ter se perdido, ou o parceiro resolveu antes:
