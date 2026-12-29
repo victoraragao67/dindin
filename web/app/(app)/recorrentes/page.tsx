@@ -64,6 +64,7 @@ export default async function RecorrentesPage() {
       divisao,
       split_pagador_pct,
       dia_do_mes,
+      modo,
       ativo,
       pagador:users!recurring_templates_pagador_id_fkey ( apelido ),
       categoria:categories!recurring_templates_categoria_id_fkey ( nome, emoji )
@@ -81,6 +82,7 @@ export default async function RecorrentesPage() {
     divisao: '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
     split_pagador_pct: number | null
     dia_do_mes: number
+    modo: 'automatico' | 'perguntar'
     ativo: boolean
     pagador: { apelido: string } | { apelido: string }[] | null
     categoria: { nome: string; emoji: string } | { nome: string; emoji: string }[] | null
@@ -101,6 +103,7 @@ export default async function RecorrentesPage() {
       divisao: t.divisao,
       split_pagador_pct: t.split_pagador_pct,
       dia_do_mes: t.dia_do_mes,
+      modo: t.modo,
       ativo: t.ativo,
     }
   })

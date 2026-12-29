@@ -54,7 +54,7 @@ const Campos = z.object({
   data: z.string(),
   escopo: z.enum(['casal', 'pessoal']),
   respondendo: z.enum(['1']).optional(),
-  agente: z.enum(['dindin', 'mercado']).optional(),
+  agente: z.enum(['dindin', 'contas', 'mercado']).optional(),
 })
 
 /** Texto da linha enquanto o arquivo não foi lido */

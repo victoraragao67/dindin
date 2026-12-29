@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { formatCurrency } from '@/lib/money'
+import { semContas } from '@/lib/contas/pendentes'
 import { calcularSaldo } from '@/lib/saldo'
 import { HomeBalanceCard, HomeBalanceCardSkeleton } from '@/components/home-balance-card'
 import { HomeAcertoBanner } from '@/components/home-acerto-banner'
@@ -108,7 +109,7 @@ function mesLabel(mesStr: string): string {
 
 /* ── Subcomponentes assíncronos ─────────────────────────────── */
 
-async function BalanceSection({ userId, pendentes }: { userId: string | null; pendentes: number }) {
+async function BalanceSection({ userId, pendentes, contas }: { userId: string | null; pendentes: number; contas: { n: number; total: number } }) {
   const supabase = createClient()
 
   const [
@@ -153,6 +154,7 @@ async function BalanceSection({ userId, pendentes }: { userId: string | null; pe
         imbalance={imbalance}
         dividaLiquida={dividaLiquida}
         pendentes={pendentes}
+        contas={contas}
       />
       <HomeAcertoBanner
         dividaLiquidaValor={dividaLiquida?.valor ?? 0}
@@ -404,7 +406,7 @@ function RecorrentesSectionSkeleton() {
 
 export default async function HomePage() {
   const supabase = createClient()
-  const [user, casal, categoriasRes, capturasRes] = await Promise.all([
+  const [user, casal, categoriasRes, capturasRes, contasRes] = await Promise.all([
     getUser(),
     getCasal(),
     supabase.from('categories').select('id, nome, emoji, ordem').eq('ativo', true).order('ordem', { ascending: true }),
@@ -415,7 +417,11 @@ export default async function HomePage() {
       .eq('status', 'pendente')
       .eq('escopo', 'casal')
       .order('created_at', { ascending: false }),
+    supabase.from('v_contas_pendentes').select('valor_sugerido_centavos'),
   ])
+  if (contasRes.error && !semContas(contasRes.error)) console.error('[home] contas:', contasRes.error.message)
+  const esperando = (contasRes.data ?? []) as { valor_sugerido_centavos: number }[]
+  const contas = { n: esperando.length, total: esperando.reduce((s, c) => s + c.valor_sugerido_centavos, 0) }
   const currentApelido = casal.meuApelido ?? ''
   const apelidos = casal.apelidos ?? [currentApelido, currentApelido] as [string, string]
   const categorias = (categoriasRes.data ?? []) as { id: number; nome: string; emoji: string; ordem: number }[]
@@ -453,7 +459,7 @@ export default async function HomePage() {
 
         {/* Balance + Acerto Banner */}
         <Suspense fallback={<HomeBalanceCardSkeleton />}>
-          <BalanceSection userId={user?.id ?? null} pendentes={capturas.length} />
+          <BalanceSection userId={user?.id ?? null} pendentes={capturas.length} contas={contas} />
         </Suspense>
 
         {/* Insight */}

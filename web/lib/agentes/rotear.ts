@@ -8,7 +8,7 @@ import type { AgenteId } from './registro'
  * Não importar zod, Supabase ou IA aqui: entra no peso da abertura.
  */
 
-export type Destino = 'registro' | 'lista' | 'pergunta' | 'duvida'
+export type Destino = 'registro' | 'conta' | 'lista' | 'pergunta' | 'duvida'
 
 /** "1,5 kg", "500 g", "2 un": quantidade, nunca dinheiro */
 const MEDIDA = /\b\d+(?:[.,]\d+)?\s*(?:kg|quilos?|kilos?|g|gramas?|l|lt|litros?|ml|un|unidades?|duzias?)\b/g
@@ -32,6 +32,11 @@ const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde
 
 const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
 
+/** "água vence dia 5", "aluguel todo dia 10": cadastra uma conta que se repete */
+const REPETE = /\bvenc(?:e|em|imento)\b.*\bdia\s+\d|\bdia\s+\d{1,2}\b.*\bvenc(?:e|em|imento)\b|\btodo\s+dia\s+\d|\bdia\s+\d{1,2}\s+de\s+(?:cada|todo)\s+mes\b/
+/** Na aba Contas, "todo mês" já basta */
+const TODO_MES = /\b(?:(?:todo|cada|por)\s+mes|todos\s+os\s+meses|mensal|vence|vencimento)\b/
+
 export const pedeItem = (t: string) => PEDE_ITEM.test(t) || (MANDA_POR.test(t) && NA_LISTA.test(t))
 
 /** Há um valor em dinheiro? "2 detergentes" e "1 kg de carne" são quantidade. */
@@ -51,6 +56,7 @@ export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCap
   const t = normalizar(texto).trim()
   // "Pode pôr café na lista?" é pedido, não pergunta
   const pergunta = PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t))
+  if (!pergunta && !JA_GASTOU.test(t) && (REPETE.test(t) || (agente === 'contas' && TODO_MES.test(t)))) return 'conta'
   if (!pergunta && temValor(t, agente, categorias)) return 'registro'
   if (pergunta) return 'pergunta'
   if (JA_GASTOU.test(t)) return 'registro'

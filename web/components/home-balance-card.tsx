@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
+import { reais } from '@/lib/contas/agrupar'
 import { formatCurrency } from '@/lib/money'
 import { InfoTooltip } from '@/components/info-tooltip'
 import { createClient } from '@/lib/supabase/client'
@@ -65,6 +67,8 @@ type Props = {
   dividaLiquida?: DividaLiquidaInfo | null
   /** Capturas ainda não confirmadas — ficam fora do saldo */
   pendentes?: number
+  /** Contas vencidas sem resposta — também ficam fora */
+  contas?: { n: number; total: number }
 }
 
 export function HomeBalanceCard({
@@ -75,6 +79,7 @@ export function HomeBalanceCard({
   imbalance = [],
   dividaLiquida,
   pendentes = 0,
+  contas,
 }: Props) {
   const [showModal, setShowModal] = useState(false)
   const [gastosApelido, setGastosApelido] = useState<string | null>(null)
@@ -236,6 +241,11 @@ export function HomeBalanceCard({
           </div>
         )}
 
+        {!!contas?.n && (
+          <Link href="/?agente=contas" className="flex min-h-[44px] items-center mt-2 text-sm font-medium underline transition-opacity active:opacity-70" style={{ color: 'var(--ink)' }}>
+            {contas.n} conta{contas.n > 1 ? 's' : ''} esperando resposta, {reais(contas.total)}
+          </Link>
+        )}
         {pendentes > 0 && (
           <p className="text-xs mt-3" style={{ color: 'var(--muted)' }}>
             não inclui {pendentes} gasto{pendentes > 1 ? 's' : ''} a revisar

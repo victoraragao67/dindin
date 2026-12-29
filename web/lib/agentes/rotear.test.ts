@@ -43,6 +43,16 @@ const FRASES: [string, AgenteId, Destino][] = [
   ['12 ovos', 'mercado', 'lista'],
   ['500g de presunto', 'mercado', 'lista'],
   ['sabonete, 2 shampoos e pasta de dente', 'mercado', 'lista'],
+  // Conta que se repete
+  ['água vence dia 5, uns 80 reais', 'dindin', 'conta'],
+  ['aluguel de 1500 todo dia 5', 'mercado', 'conta'],
+  ['Spotify dia 12 de cada mês, 40,90', 'dindin', 'conta'],
+  ['Netflix todo mês, 55', 'contas', 'conta'],
+  ['Netflix todo mês, 55', 'dindin', 'registro'],
+  ['paguei 80 de luz, vence dia 5', 'contas', 'registro'],
+  ['quando vence a água?', 'contas', 'pergunta'],
+  ['80 no mercado', 'contas', 'registro'],
+  ['acabou o detergente', 'contas', 'lista'],
   // Pergunta
   ['Dá para gastar 200?', 'dindin', 'pergunta'],
   ['posso gastar 200 hoje', 'dindin', 'pergunta'],
@@ -68,6 +78,7 @@ describe('rotear', () => {
 
 it('a aba sai do endereço; o que não existe é a conversa', () => {
   expect(agenteDaBusca('?agente=mercado')).toBe('mercado')
+  expect(agenteDaBusca('?agente=contas')).toBe('contas')
   expect(agenteDaBusca('?agente=precos')).toBe('dindin')
   expect(agenteDaBusca('')).toBe('dindin')
 })

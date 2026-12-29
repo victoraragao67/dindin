@@ -18,6 +18,7 @@ type Template = {
   divisao: '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
   split_pagador_pct: number | null
   dia_do_mes: number
+  modo: 'automatico' | 'perguntar'
   ativo: boolean
 }
 
@@ -54,6 +55,7 @@ export function ListaRecorrentes({ templates, currentApelido, apelidos, categori
       divisao: t.divisao,
       split_pagador_pct: t.split_pagador_pct,
       dia_do_mes: t.dia_do_mes,
+      modo: t.modo,
     })
     setModalOpen(true)
     setExpandedId(null)
@@ -117,7 +119,7 @@ export function ListaRecorrentes({ templates, currentApelido, apelidos, categori
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate" style={{ color: 'var(--ink)' }}>{t.descricao}</p>
                     <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                      dia {t.dia_do_mes} · {t.pagador_apelido}
+                      dia {t.dia_do_mes} · {t.pagador_apelido} · {t.modo === 'perguntar' ? 'pergunto antes' : 'registro sozinho'}
                       {!t.ativo && <span className="ml-2" style={{ color: 'var(--coral)' }}>pausado</span>}
                     </p>
                   </div>
