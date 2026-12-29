@@ -1,15 +1,29 @@
 import type { CategoriaCaptura } from './captura/texto'
-import type { Pessoa } from './captura/regra'
+import type { Escopo } from './captura/escopo'
+import type { Interpretacao, Pessoa } from './captura/regra'
 import type { Divida } from './saldo'
+
+/** Captura no servidor ainda sem confirmar. A pessoal só chega para quem criou. */
+export type Pendente = {
+  id: string
+  texto: string
+  escopo: Escopo
+  /** Id de quem anotou */
+  autor: string
+  /** Quando foi anotada (ISO) */
+  em: string
+  sugestao: Interpretacao
+}
 
 /** O que a tela inicial guarda no aparelho para abrir sem esperar a rede. */
 export type DadosCasca = {
   eu: Pessoa
   parceiro: Pessoa | null
+  /** O outro cuida do app e alcança o banco de dados (true também na dúvida) */
+  parceiroAdmin: boolean
   tema: 'light' | 'dark'
   categorias: (CategoriaCaptura & { emoji: string; ordem: number })[]
-  /** Capturas do casal ainda sem confirmar (no servidor) */
-  pendentes: string[]
+  pendentes: Pendente[]
   saldo: Divida | null
   /** Quando o servidor respondeu (ISO) */
   em: string
@@ -18,6 +32,8 @@ export type DadosCasca = {
 export type RespostaCasca = { destino: string; dados?: never } | { dados: DadosCasca; destino?: never }
 
 export const CHAVE_TEMA = 'dindin_tema'
+/** Última escolha entre Do casal e Só meu neste aparelho */
+export const CHAVE_ESCOPO = 'dindin_escopo'
 
 /** "agora", "há 5 min", "há 2 h", "há 3 dias" */
 export function tempoDesde(iso: string, agora: number): string {

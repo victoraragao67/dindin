@@ -1,5 +1,6 @@
 import type { NovoGastoInput } from '@/app/(app)/actions'
-import type { DadosCasca } from './casca'
+import type { DadosCasca, Pendente } from './casca'
+import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
 
 /**
@@ -7,7 +8,16 @@ import type { Interpretacao } from './captura/regra'
  * Tudo é chaveado por usuário e some ao sair da conta (apagarTudo).
  */
 
-export type Desfecho = 'confirmada' | 'descartada'
+export type Desfecho = 'confirmada' | 'descartada' | 'desfeita'
+
+/** O que a pessoa mudou no cartão. Vale sobre qualquer leitura. */
+export type Ajuste = {
+  valor_centavos?: number
+  parcelas?: number
+  pagador_id?: string
+  /** Gasto só de uma pessoa (id), ou null para 50/50 */
+  deQuem?: string | null
+}
 
 export type ItemFila = {
   /** UUID criado no aparelho: é também o id da captura no servidor */
@@ -15,6 +25,15 @@ export type ItemFila = {
   /** null = escrito antes de o aparelho saber quem é (primeira abertura) */
   usuario: string | null
   texto: string
+  /** Decidido antes de gravar; a IA nunca muda */
+  escopo: Escopo
+  /** Ficou pessoal porque não deu para saber de quem era */
+  duvida: boolean
+  /** Uma mensagem pode ter vários gastos: mesmo grupo, um balão só */
+  grupo: string
+  mensagem: string
+  /** Veio da fila do servidor: quem anotou. null = escrito aqui na conversa */
+  autor: string | null
   /** Dia BRT em que foi escrito */
   data: string
   criadoEm: number
@@ -25,26 +44,45 @@ export type ItemFila = {
   refinado: boolean
   /** Leitura do servidor; até lá, o cartão usa as regras no aparelho */
   sugestao: Interpretacao | null
+  ajuste: Ajuste
+  /** Hora da última mudança de escopo ou ajuste, e da última que o servidor recebeu */
+  versao: number
+  versaoServidor: number
   /** O que a pessoa tocou. Vale sobre qualquer sugestão que chegar depois. */
-  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput } | { tipo: 'descartar' } | null
+  decisao: { tipo: 'confirmar'; gasto: NovoGastoInput } | { tipo: 'descartar' } | { tipo: 'desfazer' } | null
   feito: Desfecho | null
   erro: string | null
 }
 
-export function novoItem(id: string, texto: string, data: string, usuario: string | null, criadoEm: number): ItemFila {
+export function novoItem(
+  id: string, texto: string, data: string, usuario: string | null, criadoEm: number, extra: Partial<ItemFila> = {},
+): ItemFila {
   return {
     id, usuario, texto, data, criadoEm,
+    escopo: 'casal', duvida: false, grupo: id, mensagem: texto, autor: null,
     tentado: false, enviado: false, refinado: false,
-    sugestao: null, decisao: null, feito: null, erro: null,
+    sugestao: null, ajuste: {}, versao: 0, versaoServidor: 0,
+    decisao: null, feito: null, erro: null,
+    ...extra,
   }
 }
 
+/** Captura do servidor em forma de item: ao tocar no cartão, ela entra na fila. */
+export function itemDoServidor(p: Pendente, usuario: string): ItemFila {
+  return novoItem(p.id, p.texto, p.sugestao.data_compra, usuario, Date.parse(p.em), {
+    escopo: p.escopo, autor: p.autor, sugestao: p.sugestao, tentado: true, enviado: true, refinado: true,
+  })
+}
+
+/** Mudou no cartão e o servidor ainda não sabe */
+const ajustePendente = (i: ItemFila) => i.versao !== i.versaoServidor
+
 /** Some ao sair da conta sem ter chegado ao servidor? */
-export const naoEnviado = (i: ItemFila) => !i.feito && (!i.enviado || i.decisao !== null)
+export const naoEnviado = (i: ItemFila) => !i.feito && (!i.enviado || i.decisao !== null || ajustePendente(i))
 
 /** Enviado antes, sem decisão aqui e fora da fila do servidor: resolvido em outro lugar. */
-export function resolvidosFora(itens: ItemFila[], enviadosAntes: Set<string>, pendentes: string[]): string[] {
-  const noServidor = new Set(pendentes)
+export function resolvidosFora(itens: ItemFila[], enviadosAntes: Set<string>, pendentes: Pick<Pendente, 'id'>[]): string[] {
+  const noServidor = new Set(pendentes.map(p => p.id))
   return itens
     .filter(i => enviadosAntes.has(i.id) && !i.feito && !i.decisao && !noServidor.has(i.id))
     .map(i => i.id)
@@ -105,7 +143,11 @@ export const filaLocal: Armazem = {
       const r = s.getAll()
       r.onsuccess = () => devolver(r.result)
     })
-    return todos.filter(i => i.usuario === usuario).sort((a, b) => a.criadoEm - b.criadoEm)
+    return todos
+      .filter(i => i.usuario === usuario)
+      // Item guardado por versão anterior não tem os campos novos
+      .map(i => novoItem(i.id, i.texto, i.data, i.usuario, i.criadoEm, i))
+      .sort((a, b) => a.criadoEm - b.criadoEm)
   },
   guardar: item => transacao<void>('fila', 'readwrite', s => { s.put(item) }),
   // Ler e gravar na mesma transação: o toque da pessoa e a resposta da rede não se atropelam
@@ -122,7 +164,16 @@ export async function lerUltimosDados(): Promise<DadosCasca | null> {
     u.onsuccess = () => {
       if (!u.result) return devolver(null)
       const d = s.get(u.result)
-      d.onsuccess = () => devolver(d.result ?? null)
+      d.onsuccess = () => {
+        const dados = d.result as DadosCasca | undefined
+        if (!dados) return devolver(null)
+        // Guardado por versão anterior: pendentes eram só os ids
+        devolver({
+          ...dados,
+          parceiroAdmin: dados.parceiroAdmin ?? true,
+          pendentes: dados.pendentes.filter(p => typeof p === 'object'),
+        })
+      }
     }
   })
 }
@@ -163,11 +214,16 @@ export async function apagarTudo(): Promise<void> {
 export type Falha = { falha: 'rede' | 'sessao' | 'outra-conta' } | { falha: 'recusado'; erro: string }
 export type Resposta<T> = { ok: T } | Falha
 
+export type GastoSeparadoIA = { id: string; texto: string; sugestao: Interpretacao }
+
 export type ApiFila = {
   guardar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho; sugestao: Interpretacao }>>
+  ajustar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho }>>
   confirmar(i: ItemFila, gasto: NovoGastoInput): Promise<Resposta<{ status: Desfecho }>>
   descartar(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
-  interpretar(i: ItemFila): Promise<Resposta<{ sugestao: Interpretacao | null }>>
+  desfazer(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
+  /** O primeiro é o próprio item; os outros nasceram da separação. Vazio = nada mudou */
+  interpretar(i: ItemFila): Promise<Resposta<{ escopo?: Escopo; gastos: GastoSeparadoIA[] }>>
 }
 
 /**
@@ -202,12 +258,28 @@ export async function subirFila(
       item = await ler()
     }
 
+    // Antes de confirmar: o escopo do servidor decide para qual tabela o gasto vai
+    if (item && !item.feito && ajustePendente(item) && (!item.decisao || item.decisao.tipo === 'confirmar')) {
+      const { versao } = item
+      const r = await api.ajustar(item)
+      if ('falha' in r) {
+        if (r.falha !== 'recusado') return r.falha
+        await fila.alterar(id, { decisao: null, erro: r.erro })
+        continue
+      }
+      await fila.alterar(id, { versaoServidor: versao, erro: null, ...(r.ok.status !== 'pendente' && { feito: r.ok.status }) })
+      item = await ler()
+    }
+
     if (!item || item.feito || !item.decisao) continue
-    const r = item.decisao.tipo === 'confirmar'
-      ? await api.confirmar(item, item.decisao.gasto)
+    const { tipo } = item.decisao
+    const r = item.decisao.tipo === 'confirmar' ? await api.confirmar(item, item.decisao.gasto)
+      : tipo === 'desfazer' ? await api.desfazer(item)
       : await api.descartar(item)
     if ('ok' in r) await fila.alterar(id, { feito: r.ok.status, erro: null })
     else if (r.falha !== 'recusado') return r.falha
+    // Não desfez: o gasto continua registrado
+    else if (tipo === 'desfazer') await fila.alterar(id, { decisao: null, feito: 'confirmada', erro: r.erro })
     // Recusado: volta a perguntar, com o motivo à vista
     else await fila.alterar(id, { decisao: null, erro: r.erro })
   }
@@ -229,7 +301,21 @@ export async function refinarFila(
     refinando.add(i.id)
     try {
       const r = await api.interpretar(i)
-      if ('ok' in r) await fila.alterar(i.id, { refinado: true, ...(r.ok.sugestao && { sugestao: r.ok.sugestao }) })
+      if ('ok' in r) {
+        const [meu, ...outros] = r.ok.gastos
+        await fila.alterar(i.id, { refinado: true, ...(meu && { sugestao: meu.sugestao, texto: meu.texto }) })
+        // Se a pessoa trocou o escopo enquanto a IA pensava, as partes seguem a escolha dela
+        const agora = outros.length ? (await fila.listar(usuario)).find(x => x.id === i.id) ?? i : i
+        const escopoNoServidor = r.ok.escopo ?? i.escopo
+        for (const [k, o] of Array.from(outros.entries())) {
+          await fila.guardar(novoItem(o.id, o.texto, i.data, usuario, i.criadoEm + (k + 1) / 1000, {
+            escopo: agora.escopo,
+            versao: agora.escopo === escopoNoServidor ? 0 : agora.versao,
+            duvida: i.duvida, grupo: i.grupo, mensagem: i.mensagem,
+            sugestao: o.sugestao, tentado: true, enviado: true, refinado: true,
+          }))
+        }
+      }
       else if (r.falha === 'recusado') await fila.alterar(i.id, { refinado: true })
     } finally {
       refinando.delete(i.id)
@@ -261,8 +347,15 @@ async function chamar<T>(url: string, corpo: unknown): Promise<Resposta<T>> {
 
 const URL_FILA = '/api/captura/fila'
 export const apiFila: ApiFila = {
-  guardar:     i => chamar(URL_FILA, { acao: 'guardar', usuario: i.usuario, id: i.id, texto: i.texto, data: i.data }),
-  confirmar:   (i, gasto) => chamar(URL_FILA, { acao: 'confirmar', usuario: i.usuario, id: i.id, gasto }),
+  guardar:     i => chamar(URL_FILA, {
+    acao: 'guardar', usuario: i.usuario, id: i.id, texto: i.texto, data: i.data, escopo: i.escopo,
+  }),
+  ajustar:     i => chamar(URL_FILA, {
+    acao: 'ajustar', usuario: i.usuario, id: i.id, escopo: i.escopo,
+    valor_centavos: i.ajuste.valor_centavos, pagador_id: i.ajuste.pagador_id,
+  }),
+  confirmar:   (i, gasto) => chamar(URL_FILA, { acao: 'confirmar', usuario: i.usuario, id: i.id, escopo: i.escopo, gasto }),
   descartar:   i => chamar(URL_FILA, { acao: 'descartar', usuario: i.usuario, id: i.id }),
+  desfazer:    i => chamar(URL_FILA, { acao: 'desfazer', usuario: i.usuario, id: i.id }),
   interpretar: i => chamar('/api/captura/interpretar', { id: i.id }),
 }

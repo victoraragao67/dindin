@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest'
+import { escopoDoTexto, separarGastos, type Escopo } from './escopo'
+
+const categorias = [
+  { id: 1, nome: 'Mercado', aliases: ['feira'] },
+  { id: 2, nome: 'Transporte', aliases: ['uber', '99'] },
+]
+const separar = (texto: string, seletor: Escopo = 'casal') =>
+  separarGastos(texto, seletor, categorias).map(g => [g.texto, g.escopo, ...(g.duvida ? ['duvida'] : [])])
+
+describe('escopoDoTexto', () => {
+  it.each<[string, Escopo | null]>([
+    ['300 presente, só meu', 'pessoal'],
+    ['60 na academia SO MINHA', 'pessoal'],
+    ['40 gasto pessoal', 'pessoal'],
+    ['50 de livro pra mim', 'pessoal'],
+    ['50 de livro para mim', 'pessoal'],
+    ['80 do nosso jantar', 'casal'],
+    ['120 coisas da casa', 'casal'],
+    ['90 de pizza, dividir', 'casal'],
+    ['80 no mercado', null],
+    ['40 personalizado', null],
+    ['300 dividir em 3x', null],
+    ['100 obra da casa da minha mãe', null],
+    ['80 da casa, só meu', 'pessoal'],
+  ])('%s → %s', (texto, esperado) => expect(escopoDoTexto(texto)).toBe(esperado))
+})
+
+describe('um gasto só', () => {
+  it.each([
+    '80 no mercado', '80 no mercado, eu paguei', '2 pizzas e 3 cocas por 90', 'água e luz 200',
+    'mercado 30 e 50', '45,90 de uber', '280 em 3x no mercado', '20 no 99', 'comprei pão, leite e ovos por 45',
+    '80 no mercado e 60', '1 mil e 200 de aluguel', '2 pizzas e 1 coca',
+  ])('não separa: %s', texto => expect(separar(texto)).toEqual([[texto, 'casal']]))
+
+  it('o texto vence o seletor; sem indicação, vale o seletor', () => {
+    expect(separar('80 no mercado', 'pessoal')).toEqual([['80 no mercado', 'pessoal']])
+    expect(separar('80 do nosso mercado', 'pessoal')).toEqual([['80 do nosso mercado', 'casal']])
+    expect(separar('80 no mercado só meu')).toEqual([['80 no mercado só meu', 'pessoal']])
+  })
+})
+
+describe('vários gastos', () => {
+  it('cada um com seu escopo, e o texto de um não vai no outro', () => {
+    expect(separar('80 no mercado e 60 na academia, esse é só meu')).toEqual([
+      ['80 no mercado', 'casal'],
+      ['60 na academia, esse é só meu', 'pessoal'],
+    ])
+    expect(separar('300 no presente, esse é só meu, e 80 no mercado')).toEqual([
+      ['300 no presente, esse é só meu', 'pessoal'],
+      ['80 no mercado', 'casal'],
+    ])
+    expect(separar('60 na academia só meu e 80 no mercado')).toEqual([
+      ['60 na academia só meu', 'pessoal'],
+      ['80 no mercado', 'casal'],
+    ])
+    expect(separar('80 no nosso mercado e 60 na academia só meu')).toEqual([
+      ['80 no nosso mercado', 'casal'],
+      ['60 na academia só meu', 'pessoal'],
+    ])
+  })
+
+  it('separa por linha, ponto, vírgula e "mais"', () => {
+    expect(separar('mercado 80\nuber 45,90')).toEqual([['mercado 80', 'casal'], ['uber 45,90', 'casal']])
+    expect(separar('80 no mercado, 60 na academia mais 12,50 de uber.')).toHaveLength(3)
+    expect(separar('80 mercado e 60 academia')).toHaveLength(2)
+    expect(separar('20 no 99 e 30 no mercado')).toHaveLength(2)
+  })
+
+  it.each([
+    'só meu: 60 na academia e 80 na farmácia',
+    '80 no mercado e 60 na academia, só meu',
+    '80 no mercado e 60 na academia só meu',
+    '80 no mercado e 60 na academia, os dois são só meus',
+    '80 no mercado e 60 na academia, a academia é só minha',
+    '80 na loja, foi a surpresa do Beto, e 60 na academia, esse é só meu',
+    '60 na loja só meu, 50 de estacionamento, foi a surpresa do Beto',
+  ])('na dúvida, tudo pessoal: %s', texto => {
+    const r = separar(texto)
+    expect(r).toHaveLength(2)
+    expect(r.every(([, escopo, d]) => escopo === 'pessoal' && d === 'duvida')).toBe(true)
+  })
+
+  it('sem conseguir separar, um pessoal torna a mensagem toda pessoal', () => {
+    expect(separar('80 no mercado e 60 foi só meu')).toEqual([['80 no mercado e 60 foi só meu', 'pessoal', 'duvida']])
+  })
+
+  it('seletor vale para os que não dizem', () => {
+    expect(separar('80 no mercado e 60 na academia', 'pessoal').map(g => g[1])).toEqual(['pessoal', 'pessoal'])
+    expect(separar('80 da casa no mercado e 60 na academia', 'pessoal').map(g => g[1])).toEqual(['casal', 'pessoal'])
+  })
+
+  it('quem pagou e o dia do começo valem para todos', () => {
+    expect(separar('Beto pagou 80 no mercado e 60 de uber').map(g => g[0]))
+      .toEqual(['Beto pagou 80 no mercado', 'Beto pagou 60 de uber'])
+    expect(separar('ontem 80 no mercado e eu paguei 60 de uber').map(g => g[0]))
+      .toEqual(['ontem 80 no mercado', 'ontem eu paguei 60 de uber'])
+  })
+
+  it('mais de dez fica inteiro', () => {
+    const texto = Array.from({ length: 11 }, (_, i) => `${20 + i} no mercado`).join(', ')
+    expect(separar(texto)).toHaveLength(1)
+  })
+})

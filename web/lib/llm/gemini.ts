@@ -40,7 +40,11 @@ export async function gerarInsight(prompt: string): Promise<{ resumo: string } |
  * Irmã de gerarInsight para extração: temperatura 0 e JSON livre.
  * Instrução e dado vão separados. Quem chama valida o retorno (Zod).
  */
-export async function gerarJson(instrucao: string, dado: string): Promise<unknown | null> {
+export async function gerarJson(
+  instrucao: string,
+  dado: string,
+  { maxTokens = 200, timeoutMs = 5000 }: { maxTokens?: number; timeoutMs?: number } = {},
+): Promise<unknown | null> {
   const key = process.env.GEMINI_API_KEY
   if (!key) return null
 
@@ -48,13 +52,13 @@ export async function gerarJson(instrucao: string, dado: string): Promise<unknow
     const res = await fetch(`${ENDPOINT}?key=${key}`, {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal:  AbortSignal.timeout(5000),
+      signal:  AbortSignal.timeout(timeoutMs),
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: instrucao }] },
         contents: [{ role: 'user', parts: [{ text: dado }] }],
         generationConfig: {
           temperature:      0,
-          maxOutputTokens:  200,
+          maxOutputTokens:  maxTokens,
           responseMimeType: 'application/json',
         },
       }),

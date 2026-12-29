@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatCurrency } from '@/lib/money'
 import { todayBRTStr } from '@/lib/date'
-import { criarGasto, atualizarGasto, confirmarCaptura, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
+import { criarGasto, atualizarGasto, confirmarCaptura, confirmarCapturaPessoal, criarRecorrente, editarRecorrente } from '@/app/(app)/actions'
 import type { NovoGastoInput, RecorrenteInput } from '@/app/(app)/actions'
 import { useCategorias } from '@/lib/hooks/use-categorias'
 import type { Categoria } from '@/lib/hooks/use-categorias'
@@ -22,8 +22,11 @@ export type CapturaInitial = {
   categoria_id: number | null
   pagador_apelido: string | null
   parcelas: number
+  divisao?: Divisao
   data_compra: string
   descricao: string | null
+  /** Gasto só de quem registra: texto de privacidade; esconde pagador e divisão */
+  pessoal?: string
 }
 
 type Props = {
@@ -151,6 +154,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         setCategoriaId(captura.categoria_id)
         setPagador(captura.pagador_apelido ?? currentApelido)
         setParcelas(captura.parcelas)
+        setDivisao(captura.divisao ?? '50_50')
         setDataCompra(captura.data_compra)
         setDescricao(captura.descricao ?? '')
         // Mostra o que foi interpretado além do padrão (à vista, hoje)
@@ -270,7 +274,9 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         data_compra: dataCompra,
         descricao: descricao.trim() || null,
       }
-      result = captura
+      result = captura?.pessoal
+        ? await confirmarCapturaPessoal(captura.id, gastoPayload)
+        : captura
         ? await confirmarCaptura(captura.id, gastoPayload)
         : editandoGasto
         ? await atualizarGasto(editandoGasto.id, gastoPayload)
@@ -291,7 +297,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         : divisao === 'so_outro'   ? `só ${outroAp}`
         : `${splitPct}/${100 - splitPct}`
       const parcelasLabel = parcelas > 1 ? ` · ${parcelas}x` : ''
-      onSuccess(`✅ ${displayValue} — ${cat?.emoji} ${cat?.nome}${parcelasLabel} · ${divisaoLabel}`)
+      onSuccess(`✅ ${displayValue} — ${cat?.emoji} ${cat?.nome}${parcelasLabel} · ${captura?.pessoal ? 'só meu' : divisaoLabel}`)
     }
     onClose()
   }
@@ -326,6 +332,9 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
 
           {captura && (
             <p className="text-sm break-words" style={{ color: 'var(--muted)' }}>“{captura.texto_original}”</p>
+          )}
+          {captura?.pessoal && (
+            <p className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>Só meu · {captura.pessoal}</p>
           )}
 
           {/* Valor */}
@@ -401,7 +410,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
           </div>
 
           {/* Pago por */}
-          <div>
+          {!captura?.pessoal && <div>
             <p className="text-xs font-medium mb-3" style={{ color: 'var(--muted)' }}>PAGO POR</p>
             <div className="flex gap-3">
               {apelidos.map(ap => (
@@ -419,7 +428,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           {/* ── Campos exclusivos de recorrente ───────────────── */}
           {isRecorrente && (
@@ -499,7 +508,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
           )}
 
           {/* Divisão */}
-          <div>
+          {!captura?.pessoal && <div>
             <p className="text-xs font-medium mb-3" style={{ color: 'var(--muted)' }}>DIVISÃO</p>
             <div className="grid grid-cols-2 gap-2">
               {([
@@ -638,7 +647,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
 
               </div>
             )}
-          </div>
+          </div>}
 
           {/* ── Avançado — só para gastos: parcelas + data ─────── */}
           {!isRecorrente && (

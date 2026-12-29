@@ -24,7 +24,7 @@ export async function POST(request: Request) {
   const supabase = createClient()
   const { data: captura } = await supabase
     .from('capturas')
-    .select('id, casal_id, criado_por, texto_original, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
+    .select('id, casal_id, criado_por, canal, escopo, texto_original, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
     .eq('id', corpo.data.id)
     .eq('criado_por', user.id)
     .eq('status', 'pendente')
@@ -34,9 +34,15 @@ export async function POST(request: Request) {
   if (!captura) return Response.json({ ok: false }, { status: 404 })
 
   // Sem pagador = veio do campo do Painel, que ainda não passou pelas regras
-  const sugestao = captura.pagador_id === null
+  const lidas = captura.pagador_id === null
     ? await processarCaptura(supabase, captura)
     : await refinarCaptura(supabase, captura)
   revalidatePath('/painel')
-  return Response.json({ ok: sugestao !== null, sugestao })
+  if (!lidas) return Response.json({ ok: false, gastos: [] })
+  // O primeiro é a própria captura; os outros nasceram da separação
+  return Response.json({
+    ok: true,
+    escopo: captura.escopo,
+    gastos: lidas.map(({ id, texto, ...sugestao }) => ({ id, texto, sugestao })),
+  })
 }

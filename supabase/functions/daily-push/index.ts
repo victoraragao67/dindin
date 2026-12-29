@@ -9,6 +9,7 @@
  *                       não alertada nos últimos 7 dias
  *   2. faltaRegistro  = casal não registrou hoje E está na escada 1/2/3/4/7/14/21
  *                       (recorrentes automáticos não contam; captura conta)
+ *                       Gasto pessoal conta só para quem registrou; o outro não é avisado.
  *   3. pendentes      = capturas na fila "a revisar", na mesma escada ou no
  *                       próprio dia. Substitui as mensagens abaixo.
  *
@@ -447,7 +448,7 @@ Deno.serve(async (_req: Request) => {
 
     // Registro do CASAL (a mensagem diz "vocês"). Recorrentes são lançados
     // pelo cron e não provam uso. Captura conta como registro.
-    const [{ data: ultimoExp }, { data: ultimaCap }, { count: pendentesCount }] = await Promise.all([
+    const [{ data: ultimoExp }, { data: ultimaCap }, { count: pendentesCount }, { data: pessoaisData }] = await Promise.all([
       supabase
         .from('expenses')
         .select('data_compra')
@@ -460,24 +461,26 @@ Deno.serve(async (_req: Request) => {
         .from('capturas')
         .select('created_at')
         .eq('casal_id', casal.id)
+        .eq('escopo', 'casal')
         .order('created_at', { ascending: false })
         .limit(1),
       supabase
         .from('capturas')
         .select('id', { count: 'exact', head: true })
         .eq('casal_id', casal.id)
+        .eq('escopo', 'casal')
         .eq('status', 'pendente'),
+      // Pessoais: só dono, dia e se falta confirmar. Texto e valor nem são lidos.
+      supabase
+        .from('capturas')
+        .select('criado_por, created_at, status')
+        .eq('casal_id', casal.id)
+        .eq('escopo', 'pessoal')
+        .order('created_at', { ascending: false }),
     ])
 
-    const pendentes = pendentesCount ?? 0
-    const { registrouHoje, diasSem } = calcularRegistro(
-      (ultimoExp ?? [])[0]?.data_compra ?? null,
-      (ultimaCap ?? [])[0]?.created_at ?? null,
-      hojeStr,
-    )
-    const faltaRegistro  = !registrouHoje && DIAS_ENVIO.has(diasSem)
-    // Limitado à mesma escada: fila esquecida não vira push diário para sempre
-    const avisarPendentes = pendentes > 0 && (registrouHoje || faltaRegistro)
+    const pendentesCasal = pendentesCount ?? 0
+    const pessoais = (pessoaisData ?? []) as { criado_por: string; created_at: string; status: string }[]
 
     // Membro(s) do casal com push ativo
     const { data: subsData } = await supabase
@@ -496,6 +499,19 @@ Deno.serve(async (_req: Request) => {
     }
 
     for (const [userId, userSubs] of byUser) {
+      // Cada um tem a sua conta: o que é pessoal de um não muda nada para o outro
+      const meus = pessoais.filter(c => c.criado_por === userId)
+      const meusPendentes = meus.filter(c => c.status === 'pendente').length
+      const pendentes = pendentesCasal + meusPendentes
+      const { registrouHoje, diasSem } = calcularRegistro(
+        (ultimoExp ?? [])[0]?.data_compra ?? null,
+        [(ultimaCap ?? [])[0]?.created_at, meus[0]?.created_at].filter(Boolean).sort().pop() ?? null,
+        hojeStr,
+      )
+      const faltaRegistro  = !registrouHoje && DIAS_ENVIO.has(diasSem)
+      // Limitado à mesma escada: fila esquecida não vira push diário para sempre
+      const avisarPendentes = pendentes > 0 && (registrouHoje || faltaRegistro)
+
       // Idempotência: 1 push/dia por usuário
       const jaEnviado = userSubs.some(s => s.notificado_em === hojeStr)
       if (jaEnviado) {
@@ -532,7 +548,7 @@ Deno.serve(async (_req: Request) => {
       const temRisco = riscoCategoria !== null
 
       if (!temRisco && !faltaRegistro && !avisarPendentes) {
-        console.log(`[daily-push] usuário ${userId} — sem sinal (casal registrou hoje: ${registrouHoje}) — pulado`)
+        console.log(`[daily-push] usuário ${userId} — sem sinal — pulado`)
         pulados++
         continue
       }
@@ -544,7 +560,7 @@ Deno.serve(async (_req: Request) => {
 
       if (avisarPendentes) {
         // O risco não é marcado como alertado: fica para um próximo dia
-        body    = `Vocês têm ${pendentes} gasto${pendentes > 1 ? 's' : ''} para confirmar 📝`
+        body    = `${meusPendentes > 0 ? 'Você tem' : 'Vocês têm'} ${pendentes} gasto${pendentes > 1 ? 's' : ''} para confirmar 📝`
         tipoLog = 'pendentes'
       } else if (temRisco && faltaRegistro) {
         body    = await textoRiscoFalta(riscoCategoria!, diasSem, diaSemana, diasRestantes, baldes, ultimoLembrete, apelidos)

@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { destinoDoCasal, getCasal } from '@/lib/supabase/get-casal'
 import { calcularSaldo } from '@/lib/saldo'
+import { ehAdmin } from '@/lib/admin/check-admin'
 import type { RespostaCasca } from '@/lib/casca'
 
 /**
@@ -25,9 +26,13 @@ export async function GET() {
 
   const supabase = createClient()
   const [pessoas, categorias, pendentes, saldo, fixas] = await Promise.all([
-    supabase.from('users').select('id, apelido, tema'),
+    supabase.from('users').select('id, apelido, tema, email'),
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
-    supabase.from('capturas').select('id').eq('status', 'pendente'),
+    // A RLS já deixa de fora as pessoais do outro
+    supabase.from('capturas')
+      .select('id, texto_original, escopo, criado_por, created_at, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
+      .eq('status', 'pendente')
+      .order('created_at'),
     supabase.from('v_saldo_atual').select('devedor_id, credor_id, valor_centavos'),
     supabase.from('v_recurring_imbalance').select('apelido, saldo_liquido_centavos'),
   ])
@@ -44,9 +49,13 @@ export async function GET() {
     dados: {
       eu:         { id: user.id, apelido: casal.meuApelido ?? '' },
       parceiro:   casal.parceiro,
+      // Quem cuida do app alcança o banco: para o outro, "não vê" seria mentira
+      parceiroAdmin: ehAdmin(pessoas.data?.find(p => p.id === casal.parceiro?.id)?.email) !== false,
       tema:       eu?.tema === 'dark' ? 'dark' : 'light',
       categorias: categorias.data ?? [],
-      pendentes:  (pendentes.data ?? []).map(c => c.id),
+      pendentes:  (pendentes.data ?? []).map(({ id, texto_original, escopo, criado_por, created_at, ...sugestao }) => ({
+        id, texto: texto_original, escopo, autor: criado_por, em: created_at, sugestao,
+      })),
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
       em:         new Date().toISOString(),
     },

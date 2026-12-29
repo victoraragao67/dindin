@@ -408,11 +408,12 @@ export default async function HomePage() {
     getUser(),
     getCasal(),
     supabase.from('categories').select('id, nome, emoji, ordem').eq('ativo', true).order('ordem', { ascending: true }),
-    // Fila "a revisar" do casal (RLS). Mais novas primeiro: a que acabou de entrar fica à vista.
+    // Fila "a revisar" do casal; as pessoais ficam só na conversa. Mais novas primeiro: a que acabou de entrar fica à vista.
     supabase
       .from('capturas')
       .select('id, texto_original, valor_centavos, categoria_id, pagador_id, criado_por, data_compra, descricao')
       .eq('status', 'pendente')
+      .eq('escopo', 'casal')
       .order('created_at', { ascending: false }),
   ])
   const currentApelido = casal.meuApelido ?? ''

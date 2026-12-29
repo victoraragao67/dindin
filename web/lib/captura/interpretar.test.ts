@@ -17,11 +17,16 @@ const categorias = [
   { id: TRANSPORTE,  nome: 'Transporte',  aliases: ['uber', '99', 'gasolina'] },
   { id: VIAGEM,      nome: 'Viagem',      aliases: ['hotel', 'passagem'] },
 ]
-const ler = (texto: string, extra: Partial<ContextoCaptura> = {}) =>
+const lerTodos = (texto: string, extra: Partial<ContextoCaptura> = {}) =>
   interpretar({ texto, hoje: HOJE, categorias, eu, parceiro, ...extra })
+const ler = async (texto: string, extra: Partial<ContextoCaptura> = {}) => {
+  const lista = await lerTodos(texto, extra)
+  expect(lista).toHaveLength(1)
+  return lista[0]
+}
 
-const llm = (r: Record<string, unknown>) => mockGerarJson.mockResolvedValue({
-  valor_reais: null, categoria_id: null, pagador: 'eu', data_compra: HOJE, descricao: null, ...r,
+const llm = (...rs: Record<string, unknown>[]) => mockGerarJson.mockResolvedValue({
+  gastos: rs.map(r => ({ valor_reais: null, categoria_id: null, pagador: 'eu', data_compra: HOJE, descricao: null, ...r })),
 })
 
 beforeEach(() => { mockGerarJson.mockReset().mockResolvedValue(null) })
@@ -74,7 +79,7 @@ describe('IA', () => {
   it('usa a resposta válida', async () => {
     llm({ valor_reais: 45.9, categoria_id: TRANSPORTE, pagador: 'parceiro', data_compra: '2026-12-28', descricao: 'uber' })
     expect(await ler('Gaia pagou 45,90 de uber ontem')).toEqual({
-      valor_centavos: 4590, categoria_id: TRANSPORTE, pagador_id: parceiro.id,
+      texto: 'Gaia pagou 45,90 de uber ontem', valor_centavos: 4590, categoria_id: TRANSPORTE, pagador_id: parceiro.id,
       data_compra: '2026-12-28', descricao: 'uber', interpretado_por: 'llm',
     })
   })
@@ -106,6 +111,33 @@ describe('IA', () => {
     const [instrucao, dado] = mockGerarJson.mock.calls[0]
     expect(instrucao).not.toContain(texto)
     expect(JSON.parse(dado)).toEqual({ texto })
+  })
+})
+
+describe('IA com vários gastos', () => {
+  const texto = '80 mercado 60 academia'
+  it('separa por trechos que existem no texto', async () => {
+    llm({ trecho: '80 mercado', valor_reais: 80, categoria_id: MERCADO }, { trecho: '60 academia', valor_reais: 60 })
+    expect(await lerTodos(texto)).toMatchObject([
+      { texto: '80 mercado', valor_centavos: 8000, categoria_id: MERCADO },
+      { texto: '60 academia', valor_centavos: 6000, categoria_id: null },
+    ])
+  })
+  it.each([
+    ['trecho inventado', [{ trecho: '80 mercado', valor_reais: 80 }, { trecho: '60 na academia', valor_reais: 60 }]],
+    ['valor de outro trecho', [{ trecho: '80 mercado', valor_reais: 60 }, { trecho: '60 academia', valor_reais: 80 }]],
+    ['valor somado', [{ trecho: '80 mercado', valor_reais: 140 }, { trecho: '60 academia', valor_reais: 60 }]],
+    ['trechos sobrepostos', [{ trecho: '80 mercado 60', valor_reais: 80 }, { trecho: '60 academia', valor_reais: 60 }]],
+    ['sem trecho', [{ valor_reais: 80 }, { valor_reais: 60 }]],
+    ['mais de dez', Array.from({ length: 11 }, () => ({ trecho: '80', valor_reais: 80 }))],
+  ])('recusa %s e fica com a mensagem inteira', async (_, gastos) => {
+    llm(...gastos)
+    expect(await ler(texto)).toMatchObject({ texto, valor_centavos: null })
+  })
+  it('pede limites próprios: uma lista não cabe em 200 tokens', async () => {
+    llm({ valor_reais: 80 })
+    await ler('80 mercado')
+    expect(mockGerarJson.mock.calls[0][2]).toEqual({ maxTokens: 1500, timeoutMs: 8000 })
   })
 })
 
