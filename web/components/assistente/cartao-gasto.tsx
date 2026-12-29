@@ -7,6 +7,7 @@ import type { DadosCasca } from '@/lib/casca'
 import { formatDate } from '@/lib/date'
 import type { Ajuste, ItemFila } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
+import { conferirSoma } from '@/lib/notinha'
 import { IconeCadeado, IconeCerto } from './icones'
 
 type Props = {
@@ -21,10 +22,11 @@ type Props = {
   onDescartar: () => void
   onDesfazer: () => void
   onTentar: () => void
+  onVerNotinha: () => void
 }
 
 export function CartaoGasto({
-  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar,
+  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha,
 }: Props) {
   const fim = item.feito === 'descartada' || item.decisao?.tipo === 'descartar' ? 'Descartado. Nada foi registrado.'
     : item.feito === 'desfeita' ? 'Desfeito. Nada ficou registrado.'
@@ -92,6 +94,16 @@ export function CartaoGasto({
         )}
       </div>
 
+      {item.tipo === 'foto' && (
+        <div>
+          {item.itens.length > 0 && !conferirSoma(item.itens, valor).confere && (
+            <p className="text-sm" style={{ color: 'var(--erro)' }}>A soma não bate com o total. Confira os itens.</p>
+          )}
+          <button type="button" onClick={onVerNotinha} className="min-h-[44px] text-[15px] font-semibold underline transition-opacity active:opacity-70">
+            {item.itens.length > 1 ? `Ver os ${item.itens.length} itens` : 'Ver a notinha'}
+          </button>
+        </div>
+      )}
       {pessoal && item.duvida && aberto && (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
           Não ficou claro se este gasto é só seu ou do casal, então deixei só para você. Se for do casal, toque em “Só meu”.

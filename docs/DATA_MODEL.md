@@ -143,7 +143,9 @@ Guarda `texto_original`, `canal` (`app` | `atalho`), `status` (`pendente` | `con
 Gasto só de quem registrou. Tabela própria, e não um campo em `expenses`, porque saldo, metas, resumo, insights e pushes leem `expenses`, vários com `service_role`. RLS por `user_id`. Entra só pela função `confirmar_captura_pessoal`. **Nenhuma tela, push, log, prompt ou painel do casal pode ler esta tabela.** `v_meu_mes` soma os pessoais com a parte da pessoa nos gastos do casal.
 
 ### `captura_itens` (migration 050)
-Itens da notinha. Herda a RLS da captura; ainda sem uso.
+Itens da notinha: nome impresso, nome padrão com o tamanho, grupo, quantidade, unidade e o total da linha. Lê quem lê a captura. Sem policy de escrita: a rota confere a captura pela sessão e grava com `service_role`. O gasto vale o **total pago** (`capturas.valor_centavos`), não a soma dos itens.
+
+**Áudio e foto** (`capturas.tipo`): o arquivo nunca é guardado, só a transcrição ou os itens. Antes de chamar a IA, a rota reserva a linha como `descartada` e `pessoal`, com o texto "Arquivo não lido": leitura que falha também conta no limite diário (60 áudios e 15 fotos por pessoa). Os gastos de um mesmo áudio têm o mesmo `created_at`.
 
 ### `captura_tokens` (migration 048)
 Token do Atalho do iPhone. Só o SHA-256, um ativo por pessoa. Sem policies: acesso apenas via `service_role`.

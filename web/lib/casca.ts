@@ -1,7 +1,10 @@
 import type { CategoriaCaptura } from './captura/texto'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao, Pessoa } from './captura/regra'
+import type { ItemNota } from './notinha'
 import type { Divida } from './saldo'
+
+export type TipoCaptura = 'texto' | 'audio' | 'foto'
 
 /** Captura no servidor ainda sem confirmar. A pessoal só chega para quem criou. */
 export type Pendente = {
@@ -13,6 +16,10 @@ export type Pendente = {
   /** Quando foi anotada (ISO) */
   em: string
   sugestao: Interpretacao
+  /** Ausentes no que foi guardado por versão anterior do app */
+  tipo?: TipoCaptura
+  loja?: string | null
+  itens?: ItemNota[]
 }
 
 /** O que a tela inicial guarda no aparelho para abrir sem esperar a rede. */
