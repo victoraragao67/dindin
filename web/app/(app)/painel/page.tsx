@@ -118,6 +118,7 @@ async function BalanceSection({ userId, pendentes, contas }: { userId: string | 
     { data: detalheRows },
     { data: imbalanceRows },
     { data: custoRealRows },
+    { data: aReceberRows, error: aReceberErro },
   ] = await Promise.all([
     supabase.from('v_saldo_atual').select('devedor_id, credor_id, valor_centavos'),
     supabase.from('users').select('id, apelido'),
@@ -126,7 +127,10 @@ async function BalanceSection({ userId, pendentes, contas }: { userId: string | 
     supabase.from('v_recurring_imbalance').select('user_id, apelido, saldo_bruto_centavos, saldo_liquido_centavos, total_pago_centavos, meses_count'),
     // Custo recorrente deste mês por pessoa — para exibir desequilíbrio mensal projetado no banner
     supabase.from('v_custo_real_mes').select('user_id, apelido, custo_recorrente'),
+    // Só de quem recebe, inclusive dos gastos "Só meu"
+    userId ? supabase.from('v_a_receber').select('falta_centavos').eq('dono_id', userId) : { data: [], error: null },
   ])
+  if (aReceberErro && !semTabela(aReceberErro)) console.error('[home] a receber:', aReceberErro.code)
 
   const saldo      = (saldoRows as SaldoRow[] | null)?.[0] ?? null
   const userList   = (users as UserRow[] | null) ?? []
@@ -155,6 +159,7 @@ async function BalanceSection({ userId, pendentes, contas }: { userId: string | 
         dividaLiquida={dividaLiquida}
         pendentes={pendentes}
         contas={contas}
+        aReceber={(aReceberRows ?? []).reduce((s, r) => s + r.falta_centavos, 0)}
       />
       <HomeAcertoBanner
         dividaLiquidaValor={dividaLiquida?.valor ?? 0}

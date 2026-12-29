@@ -47,6 +47,7 @@ export function numerosDoTexto(texto: string): NumeroNoTexto[] {
     .replace(/\b\d{1,2}\s*(?:x|vezes|parcelas)(?![a-z0-9])/g, ' ')
     .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')         // 12/05
     .replace(/\bdia\s+\d{1,2}\b/g, ' ')
+    .replace(/\b\d{1,2}\s+(?:outr[oa]s\s+)?(?:amig[oa]s?|pessoas)\b/g, ' ') // jantar com 3 amigos
     .replace(/\b\d{1,2}\s*(?:h\d{0,2}|horas?)\b/g, ' ')
     .replace(/\d+(?:[.,]\d+)?\s*%/g, ' ')
 

@@ -1,12 +1,14 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { carregarRacha, type ModuloRacha } from '@/lib/agentes/registro'
 import type { DadosCasca } from '@/lib/casca'
 import { reais } from '@/lib/contas/agrupar'
 import { formatDate, todayBRTStr } from '@/lib/date'
 import { chamar } from '@/lib/fila-local'
 import { paraCampo, textoQuantidade } from '@/lib/notinha'
 import { destaque } from '@/lib/perguntas/calcular'
+import { parteDaCasa } from '@/lib/racha/dividir'
 import type { GastoRecente, LinhaCategoria, Motivo, RespostaPergunta, Teto } from '@/lib/perguntas/tipos'
 import { IconeCadeado, IconeCerto } from './icones'
 import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, SERIFA, Texto, valorValido } from './pecas'
@@ -73,7 +75,8 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar }: Props) {
       {r?.tipo === 'casal' && <CasalMes r={r} />}
       {r?.tipo === 'itens' && <Itens r={r} {...p} />}
       {r?.tipo === 'ultimos' && <Ultimos r={r} {...p} />}
-      {r?.tipo === 'fora' && <Fora motivo={r.motivo} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
+      {r?.tipo === 'a_receber' && <AReceber r={r} {...p} />}
+      {r?.tipo === 'fora' && <Fora motivo={r.motivo} dados={dados} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
     </div>
   )
 }
@@ -289,6 +292,7 @@ function Itens({ r, usuario, dados }: Acao & { r: Tipo<'itens'> }) {
         </ul>
         <Mudo>
           De {r.notinhas === 1 ? '1 notinha' : `${r.notinhas} notinhas`} do casal.
+          {r.rachada && ' Das compras rachadas, conta só a parte de casa.'}
           {compara && ` Última coluna: diferença em reais para ${anterior}${r.mes.slice(0, 7) === todayBRTStr().slice(0, 7) ? ', com o mês ainda em andamento' : ''}.`}
         </Mudo>
         {vendo && (
@@ -364,14 +368,40 @@ function CriarTeto({ teto, usuario, casal }: { teto: Teto; usuario: string; casa
   )
 }
 
+/* ── Racha com amigos ───────────────────────────────────────── */
+
+/** Outro arquivo sob demanda: só quando a resposta precisa dele */
+function useRacha(precisa: boolean): ModuloRacha | null {
+  const [modulo, setModulo] = useState<ModuloRacha | null>(null)
+  useEffect(() => { if (precisa) carregarRacha().then(setModulo).catch(() => {}) }, [precisa])
+  return modulo
+}
+
+function AReceber({ r, dados, onMudou }: Acao & { r: Tipo<'a_receber'> }) {
+  const [rachas, setRachas] = useState(r.rachas)
+  const racha = useRacha(true)
+  if (!racha) return null
+  return (
+    <racha.QuemDeve
+      rachas={rachas} dados={dados}
+      onRacha={(id, novo) => {
+        // Também na resposta guardada: trocar de aba e voltar mostra como ficou
+        r.rachas = rachas.flatMap(x => (x.id !== id ? [x] : novo ? [novo] : []))
+        setRachas(r.rachas)
+        onMudou()
+      }}
+    />
+  )
+}
+
 /* ── Últimos gastos ─────────────────────────────────────────── */
 
-function Ultimos({ r, usuario, onMudou }: Acao & { r: Tipo<'ultimos'> }) {
+function Ultimos({ r, usuario, dados, onMudou }: Acao & { r: Tipo<'ultimos'> }) {
   if (r.gastos.length === 0) return <p className="text-base">Não achei gasto registrado.</p>
   return (
     <section aria-label="Últimos gastos" className={CARTAO} style={CORES}>
       <h2 className="pb-1 text-base font-semibold">{r.gastos.length === 1 ? 'Último gasto' : `Últimos ${r.gastos.length} gastos`}</h2>
-      <ul>{r.gastos.map(g => <Recente key={g.id} gasto={g} usuario={usuario} onMudou={onMudou} />)}</ul>
+      <ul>{r.gastos.map(g => <Recente key={g.id} gasto={g} usuario={usuario} dados={dados} onMudou={onMudou} />)}</ul>
     </section>
   )
 }
@@ -379,10 +409,14 @@ function Ultimos({ r, usuario, onMudou }: Acao & { r: Tipo<'ultimos'> }) {
 /** Cancelados nesta abertura, para a linha continuar certa ao trocar de aba */
 const cancelados = new Set<string>()
 
-function Recente({ gasto: g, usuario, onMudou }: { gasto: GastoRecente; usuario: string; onMudou: () => void }) {
+function Recente({ gasto: g, usuario, dados, onMudou }: Acao & { gasto: GastoRecente }) {
   const [cancelado, setCancelado] = useState(cancelados.has(g.id))
   const [erro, setErro] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
+  const [rachando, setRachando] = useState(false)
+  const [, setVez] = useState(0)
+  const racha = useRacha(rachando)
+  const rachavel = g.racha !== undefined && g.parcelas === 1 && !g.fixa && !cancelado
   const nome = g.descricao || g.categoria
 
   async function mudar() {
@@ -409,16 +443,31 @@ function Recente({ gasto: g, usuario, onMudou }: { gasto: GastoRecente; usuario:
               {g.escopo === 'pessoal' && <><IconeCadeado /><span>Só meu ·</span></>}
               {[
                 formatDate(new Date(`${g.data}T12:00:00-03:00`)), nome !== g.categoria && g.categoria, g.parcelas > 1 && `${g.parcelas}x`,
-                g.fixa && 'conta fixa', g.pagador && `${g.pagador} pagou`,
+                g.fixa && 'conta fixa', g.racha && `rachado de ${reais(g.racha.total)}`, g.pagador && `${g.pagador} pagou`,
               ].filter(Boolean).join(' · ')}
             </>
           )}
         </p>
+        {rachavel && !rachando && <Texto rotulo={`${g.racha ? 'Ver racha de' : 'Rachar'} ${nome}, ${reais(g.centavos)}`} onClick={() => setRachando(true)}>{g.racha ? 'Ver racha' : 'Rachar'}</Texto>}
         <Texto desligado={ocupado} rotulo={`${cancelado ? 'Desfazer cancelamento de' : 'Cancelar'} ${nome}, ${reais(g.centavos)}`} onClick={() => void mudar()}>
           {cancelado ? 'Desfazer' : 'Cancelar'}
         </Texto>
       </div>
       {erro && <Erro>{erro}</Erro>}
+      {rachando && rachavel && racha && (
+        <racha.RacharRecente
+          id={g.id} rachaId={g.racha?.id ?? null} texto={g.descricao ?? ''} dados={dados}
+          gasto={{ total: g.centavos, escopo: g.escopo, pagador_id: g.pagador_id ?? usuario, divisao: g.divisao ?? '50_50' }}
+          onFechar={() => setRachando(false)}
+          onRacha={r => {
+            // Na resposta guardada, como o cancelamento: a linha continua certa ao trocar de aba
+            g.centavos = r ? parteDaCasa(r) : g.racha?.total ?? g.centavos
+            g.racha = r && { id: r.id, total: r.total }
+            setVez(v => v + 1)
+            onMudou()
+          }}
+        />
+      )}
     </li>
   )
 }
@@ -432,9 +481,10 @@ const FORA: Record<Motivo, string> = {
   pessoa:    'Só sei dizer o que é seu e o que é do casal.',
 }
 
-function Fora({ motivo, casal, onPerguntar }: { motivo: Motivo; casal: boolean; onPerguntar: (texto: string) => void }) {
+function Fora({ motivo, dados, casal, onPerguntar }: { motivo: Motivo; dados: DadosCasca; casal: boolean; onPerguntar: (texto: string) => void }) {
   const sei = [
     ...(casal ? ['Quanto a gente se deve?'] : []),
+    ...(dados.aReceber ? ['Quem me deve?'] : []),
     'Quanto eu gastei este mês?', 'Quanto gastamos no mês passado?', 'O que compramos mais este mês?', 'Meus últimos gastos',
   ]
   return (

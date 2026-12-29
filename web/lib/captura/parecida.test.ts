@@ -44,12 +44,21 @@ describe('buscarParecida', () => {
 
   it('nunca lê gasto pessoal; captura só do casal e só do outro', async () => {
     await buscarParecida(db(base), q)
-    expect(pedidos.map(p => p.tabela)).toEqual(['expenses', 'capturas', 'users', 'categories'])
+    expect(pedidos.map(p => p.tabela)).toEqual(['expenses', 'capturas', 'users', 'categories', 'rachas'])
+    expect(pedidos[4].filtros).toEqual(expect.arrayContaining([['eq', 'escopo', 'casal'], ['eq', 'casal_id', 'c']]))
     expect(pedidos[1].filtros).toEqual(expect.arrayContaining([['eq', 'escopo', 'casal'], ['neq', 'criado_por', 'ana'], ['eq', 'status', 'pendente']]))
     expect(pedidos[0].filtros).toEqual(expect.arrayContaining([
       ['eq', 'cancelado', false], ['eq', 'origem', 'pwa'], ['eq', 'valor_total_centavos', 8000],
       ['gte', 'data_compra', '2026-12-28'], ['lte', 'data_compra', '2026-12-30'], ['gte', 'created_at', '2026-12-26T15:00:00.000Z'],
     ]))
+  })
+  it('gasto rachado: compara a compra inteira, não a parte de casa', async () => {
+    const rachado = { ...gasto([]), id: 'e1', cancelado: false }
+    const rachas = [{ valor_total_centavos: 20000, expense_id: 'e1', expenses: rachado }]
+    expect(await buscarParecida(db({ ...base, rachas }), { ...q, valor_centavos: 20000 })).toMatchObject({ autor: 'Beto', valor_centavos: 20000 })
+    // Os R$ 80 que ficaram em casa não são a compra
+    expect(await buscarParecida(db({ ...base, rachas, expenses: [rachado] }), q)).toBeNull()
+    expect(await buscarParecida(db({ ...base, rachas: [{ ...rachas[0], expenses: { ...rachado, cancelado: true } }] }), { ...q, valor_centavos: 20000 })).toBeNull()
   })
   it('juntar só com notinha, e só se a outra não tem itens', async () => {
     expect(await buscarParecida(db({ ...base, expenses: [gasto([])] }), q)).toMatchObject({ autor: 'Beto', eu: false, alvo: 'velha' })

@@ -1,5 +1,6 @@
 import { contaCoisas } from '../captura/escopo'
 import { categoriaPorRegra, normalizar, numerosDoTexto, type CategoriaCaptura } from '../captura/texto'
+import { mencionaRacha } from '../racha/mencao'
 import type { AgenteId } from './registro'
 
 /**
@@ -30,7 +31,7 @@ export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|a
 
 const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
 /** Pedido sem cara de pergunta: "meus últimos gastos", "saldo", "me mostra os gastos de novembro" */
-const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo)\b/
+const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b/
 
 const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
 
@@ -54,7 +55,7 @@ function temValor(t: string, agente: AgenteId, categorias: CategoriaCaptura[]): 
   })
 }
 
-export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCaptura[]): Destino {
+export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCaptura[], parceiro?: string | null): Destino {
   const t = normalizar(texto).trim()
   // "Pode pôr café na lista?" é pedido, não pergunta
   const pergunta = (PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t)))
@@ -65,6 +66,7 @@ export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCap
   if (pergunta) return 'pergunta'
   if (JA_GASTOU.test(t)) return 'registro'
   if (pedeItem(t)) return 'lista'
+  if (mencionaRacha(t, parceiro) === 'verbo') return 'registro'
   if (agente === 'mercado') {
     const curto = t.split(/[,;\n]|\se\s/).every(p => p.trim().split(/\s+/).length <= 6)
     return /[a-z]/.test(t) && curto && !VERBO.test(t.replace(/\s+e\s+/g, ', ')) ? 'lista' : 'duvida'

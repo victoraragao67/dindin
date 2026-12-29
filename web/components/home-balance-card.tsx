@@ -69,6 +69,8 @@ type Props = {
   pendentes?: number
   /** Contas vencidas sem resposta — também ficam fora */
   contas?: { n: number; total: number }
+  /** Rachas com amigos, só o que esta pessoa recebe. Não entra no saldo */
+  aReceber?: number
 }
 
 export function HomeBalanceCard({
@@ -80,6 +82,7 @@ export function HomeBalanceCard({
   dividaLiquida,
   pendentes = 0,
   contas,
+  aReceber = 0,
 }: Props) {
   const [showModal, setShowModal] = useState(false)
   const [gastosApelido, setGastosApelido] = useState<string | null>(null)
@@ -241,6 +244,9 @@ export function HomeBalanceCard({
           </div>
         )}
 
+        {aReceber > 0 && (
+          <p className="mt-3 text-sm font-medium" style={{ color: 'var(--ink)' }}>A receber de amigos: {reais(aReceber)}</p>
+        )}
         {!!contas?.n && (
           <Link href="/?agente=contas" className="flex min-h-[44px] items-center mt-2 text-sm font-medium underline transition-opacity active:opacity-70" style={{ color: 'var(--ink)' }}>
             {contas.n} conta{contas.n > 1 ? 's' : ''} esperando resposta, {reais(contas.total)}

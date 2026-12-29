@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   }
 
   // "Acabou o café", ou pergunta: não é gasto, e a reserva fica descartada
-  if (envio.agente && rotear(lido.transcricao, envio.agente, envio.ctx.categorias) !== 'registro') {
+  if (envio.agente && rotear(lido.transcricao, envio.agente, envio.ctx.categorias, envio.ctx.parceiro?.apelido) !== 'registro') {
     return Response.json({ fala: lido.transcricao } satisfies RespostaArquivo)
   }
 

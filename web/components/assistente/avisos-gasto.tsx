@@ -32,7 +32,7 @@ export function AvisosGasto({ item, onDecidir, onEsqueceu }: {
         // `parecida` fica: é o que explica por que este gasto não foi registrado
         onMesma={() => onDecidir({ parecida, decisao: { tipo: 'descartar' } })}
         onJuntar={alvo => onDecidir({ parecida, decisao: { tipo: 'juntar', alvo } })}
-        onDuas={() => onDecidir({ decisao: { tipo: 'confirmar', gasto: parecida.gasto, corrigiu: parecida.corrigiu, mesmoAssim: true } })}
+        onDuas={() => onDecidir({ decisao: { tipo: 'confirmar', gasto: parecida.gasto, corrigiu: parecida.corrigiu, mesmoAssim: true, racha: !!item.racha && !!item.racha.plano } })}
       />
     )
   }

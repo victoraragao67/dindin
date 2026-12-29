@@ -1,5 +1,8 @@
 import type { createClient } from '../supabase/server'
 import type { ItemNota } from '../notinha'
+import { semTabela } from '../contas/pendentes'
+import { proporcional } from '../racha/dividir'
+import { lerAReceber } from '../racha/ler'
 import { calcularSaldo } from '../saldo'
 import { compararPrecos, porCategoria, porGrupoDoMes, porItem, sugerirTeto } from './calcular'
 import { somarMeses } from './entender'
@@ -44,34 +47,54 @@ export async function buscarSaldo(db: Db): Promise<Extract<RespostaPergunta, { t
 
 /** Só capturas com itens: os de uma foto podem ter sido juntados a um gasto digitado */
 const COLUNAS_NOTA = 'id, data_compra, captura_itens!inner(nome_padrao, grupo, quantidade, unidade, valor_centavos)'
+type GastoDaNota = { id: string; cancelado: boolean; categoria_id: number; valor_total_centavos: number }
 type Nota = {
   id: string
   data_compra: string
   captura_itens: Pick<ItemNota, 'nome_padrao' | 'grupo' | 'quantidade' | 'unidade' | 'valor_centavos'>[]
-  expenses?: { cancelado: boolean; categoria_id: number } | { cancelado: boolean; categoria_id: number }[] | null
+  expenses?: GastoDaNota | GastoDaNota[] | null
   gastos_pessoais?: { cancelado: boolean } | { cancelado: boolean }[] | null
 }
 /** Notinha desfeita continua confirmada: o que diz se ela vale é o gasto */
 const vale = (n: Nota) => n.captura_itens.length > 0 && !(um(n.expenses ?? n.gastos_pessoais ?? null)?.cancelado ?? true)
 const itensDe = (n: Nota) => n.captura_itens.map(i => ({ ...i, quantidade: Number(i.quantidade) }))
 
+/** Rachas destes gastos. null = a 056 ainda não foi aplicada */
+async function rachasDe(db: Db, coluna: 'expense_id' | 'gasto_pessoal_id', ids: string[]): Promise<{ id: string; gasto: string; total: number }[] | null> {
+  // Pergunta mesmo sem gasto: a resposta diz se já dá para rachar
+  const { data, error } = await db.from('rachas').select('id, expense_id, gasto_pessoal_id, valor_total_centavos').in(coluna, ids)
+  if (error && semTabela(error)) return null
+  return dadosDe({ data, error })!.map(r => ({ id: r.id, gasto: r[coluna]!, total: r.valor_total_centavos }))
+}
+
 async function itensDoMes({ db, casalId, hoje }: Quem, mes: string): Promise<RespostaPergunta> {
   const anterior = somarMeses(mes, -1)
   const notas = (dadosDe(await db.from('capturas')
     // Só do casal: uma compra pessoal não entra no que "vocês" compraram
-    .select(`${COLUNAS_NOTA}, expenses(cancelado, categoria_id)`)
+    .select(`${COLUNAS_NOTA}, expenses(id, cancelado, categoria_id, valor_total_centavos)`)
     .eq('casal_id', casalId).eq('escopo', 'casal').eq('status', 'confirmada')
     .gte('data_compra', anterior).lt('data_compra', somarMeses(mes, 1))) as unknown as Nota[]).filter(vale)
 
   const deste = notas.filter(n => n.data_compra >= mes)
   const antes = notas.filter(n => n.data_compra < mes)
-  const itens = deste.flatMap(itensDe)
+  // Compra rachada: no que "vocês" compraram entra só a parte de casa
+  const rachas = await rachasDe(db, 'expense_id', notas.map(n => um(n.expenses ?? null)!.id)) ?? []
+  const daCasa = (n: Nota) => {
+    const gasto = um(n.expenses ?? null)!
+    const racha = rachas.find(r => r.gasto === gasto.id)
+    const lista = itensDe(n)
+    if (!racha) return lista
+    const partes = proporcional(lista.map(i => i.valor_centavos), gasto.valor_total_centavos, racha.total)
+    return lista.map((i, k) => ({ ...i, valor_centavos: partes[k] }))
+  }
+  const itens = deste.flatMap(daCasa)
   return {
     tipo: 'itens', mes, notinhas: deste.length,
     total: itens.reduce((s, i) => s + i.valor_centavos, 0),
-    grupos: porGrupoDoMes(itens, antes.length ? antes.flatMap(itensDe) : null),
+    grupos: porGrupoDoMes(itens, antes.length ? antes.flatMap(daCasa) : null),
     itens: porItem(itens),
     teto: deste.length ? await tetoDe({ db, casalId, hoje }, deste, mes) : null,
+    rachada: deste.some(n => rachas.some(r => r.gasto === um(n.expenses ?? null)!.id)),
   }
 }
 
@@ -96,13 +119,13 @@ async function tetoDe({ db, casalId, hoje }: Omit<Quem, 'eu'>, notas: Nota[], me
 type Categoria = { nome: string } | { nome: string }[] | null
 type LinhaGasto = {
   id: string; descricao: string | null; valor_total_centavos: number; parcelas: number; data_compra: string; created_at: string
-  categories: Categoria; pagador_id?: string; origem?: string
+  categories: Categoria; pagador_id?: string; divisao?: GastoRecente['divisao']; origem?: string
 }
 
 async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao: 'ultimos' }>): Promise<RespostaPergunta> {
   const colunas = 'id, descricao, valor_total_centavos, parcelas, data_compra, created_at, categories(nome)'
   const doCasal = async () => {
-    let q = db.from('expenses').select(`${colunas}, pagador_id, origem`).eq('casal_id', casalId).eq('cancelado', false)
+    let q = db.from('expenses').select(`${colunas}, pagador_id, divisao, origem`).eq('casal_id', casalId).eq('cancelado', false)
     if (c.escopo === 'meus') q = q.eq('pagador_id', eu)
     if (c.categoria_id !== null) q = q.eq('categoria_id', c.categoria_id)
     return dadosDe(await q.order('data_compra', { ascending: false }).order('created_at', { ascending: false }).limit(c.n)) as unknown as LinhaGasto[]
@@ -117,11 +140,20 @@ async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao:
     c.escopo === 'casal' ? [] : pessoais(),
     db.from('users').select('id, apelido').then(dadosDe) as PromiseLike<{ id: string; apelido: string }[]>,
   ])
+  const [rCasal, rMeus] = await Promise.all([
+    rachasDe(db, 'expense_id', casal.map(g => g.id)), rachasDe(db, 'gasto_pessoal_id', meus.map(g => g.id)),
+  ])
+  const rachaDe = (id: string) => {
+    if (!rCasal || !rMeus) return undefined
+    const r = [...rCasal, ...rMeus].find(x => x.gasto === id)
+    return r ? { id: r.id, total: r.total } : null
+  }
   const linha = (escopo: GastoRecente['escopo']) => (g: LinhaGasto) => ({
     em: `${g.data_compra} ${g.created_at}`,
     gasto: {
       id: g.id, escopo, descricao: g.descricao, categoria: um(g.categories)?.nome ?? '', data: g.data_compra,
-      centavos: g.valor_total_centavos, parcelas: g.parcelas, fixa: g.origem === 'recorrente',
+      centavos: g.valor_total_centavos, parcelas: g.parcelas, fixa: g.origem === 'recorrente', racha: rachaDe(g.id),
+      pagador_id: g.pagador_id, divisao: g.divisao,
       pagador: escopo === 'casal' ? pessoas.find(p => p.id === g.pagador_id)?.apelido ?? null : null,
     },
   })
@@ -137,6 +169,10 @@ export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaP
   if (c.funcao === 'saldo_do_casal') return buscarSaldo(q.db)
   if (c.funcao === 'itens_mercado') return itensDoMes(q, c.mes)
   if (c.funcao === 'ultimos') return ultimos(q, c)
+  if (c.funcao === 'a_receber') {
+    const rachas = await lerAReceber(q.db, { casalId: q.casalId, dono: q.eu })
+    return rachas ? { tipo: 'a_receber', rachas } : { tipo: 'fora', motivo: 'assunto' }
+  }
 
   // Inclui as desativadas: elas ainda podem ter gasto no mês
   const categorias = dadosDe(await q.db.from('categories').select('id, nome, emoji').eq('casal_id', q.casalId))

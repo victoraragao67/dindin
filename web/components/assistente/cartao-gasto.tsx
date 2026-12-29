@@ -23,12 +23,15 @@ type Props = {
   onDesfazer: () => void
   onTentar: () => void
   onVerNotinha: () => void
+  onRachar: () => void
+  /** A conta do racha, quando já carregou. Tem o próprio "Certo" */
+  conta: React.ReactNode
   /** Compra parecida ou categoria aprendida */
   children?: React.ReactNode
 }
 
 export function CartaoGasto({
-  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha, children,
+  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha, onRachar, conta, children,
 }: Props) {
   const fim = item.feito === 'descartada' || item.decisao?.tipo === 'descartar' ? 'Descartado. Nada foi registrado.'
     : item.feito === 'desfeita' ? 'Desfeito. Nada ficou registrado.'
@@ -36,7 +39,8 @@ export function CartaoGasto({
   if (fim && item.parecida && children) return <>{children}</>
   if (fim) return <p role="status" className="text-base" style={{ color: 'var(--muted)' }}>{fim}</p>
 
-  const { lido, valor, parcelas, categoria, pagador, deQuem, gasto } = lerCartao(item, dados)
+  const { lido, valor, parcelas, categoria, pagador, deQuem, gasto, racha } = lerCartao(item, dados)
+  const rachando = racha === 'aberto' && !!conta
   const eu = dados?.eu
   const parceiro = dados?.parceiro
   const pessoal = item.escopo === 'pessoal'
@@ -123,7 +127,7 @@ export function CartaoGasto({
         </div>
       ) : item.parecida && children ? null : (
         <>
-          {aberto && (
+          {aberto && !rachando && (
             <div className="flex gap-2">
               {gasto ? (
                 <BotaoPrincipal onClick={() => onConfirmar(gasto)}>Certo</BotaoPrincipal>
@@ -151,6 +155,12 @@ export function CartaoGasto({
         </>
       )}
       {children}
+      {racha && !rachando && (
+        <button type="button" onClick={onRachar} className="min-h-[44px] self-start text-[15px] font-semibold underline transition-opacity active:opacity-70">
+          Rachar com amigos
+        </button>
+      )}
+      {rachando && conta}
     </section>
   )
 }

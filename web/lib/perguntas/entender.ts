@@ -36,6 +36,8 @@ export function mesDaPergunta(texto: string, hoje: string): string | null {
 }
 
 const SALDO = /\b(?:quant[oa]|quem)\b.*\bdev(?:o|e|em|emos|endo|ia)\b(?!\s+(?!pagar|passar|mandar|transferir)\w+r\b)|\b(?:se|me|te|lhe) deve(?:mos|m)?\b|\b(?:nosso |meu |qual (?:e )?o )?saldo\b(?! (?:da conta|do banco|bancario))|\bquites?\b/
+/** Amigos que ainda não pagaram. "Quanto a gente se deve?" continua sendo o saldo do casal */
+const A_RECEBER = /\bquem\b.*\bme deve(?:m|ndo)?\b|\bquem\b.*\bfalta(?:m|ndo)?\b.*\bpagar\b|\bfalta(?:m|ndo)?\s+(?:alguem|alg?um|quem|amig[oa]s?)\b.*\bpagar\b|\bamig[oa]s?\b.*\bdeve(?:m|ndo)?\b|\ba receber\b/
 const CONSELHO = /^\s*(?:e\s+)?(?:posso|podemos|da (?:pra|para)|devo|devemos|vale a pena|sera que (?:posso|da))\b/
 const ULTIMOS = /\bultim[oa]s?\b(?! (?:mes|semana|ano|dia)s?\b).*\b(?:gastos?|compras?|registros?|lancamentos?)\b|\b(?:gastos?|registros?|lancamentos?) (?:mais )?recentes?\b/
 const COMPROU = /\bcompr(?:amos|ei|ou|aram|ados?)\b|\bpes(?:ou|aram)\b/
@@ -72,6 +74,7 @@ type Contexto = { texto: string; hoje: string; categorias: CategoriaCaptura[]; p
 export function perguntaPorRegra({ texto, hoje, categorias, parceiro }: Contexto): Consulta | null {
   const t = normalizar(texto)
   if (CONSELHO.test(t)) return { funcao: 'fora', motivo: 'assunto' }
+  if (A_RECEBER.test(t) && !cita(t, parceiro)) return { funcao: 'a_receber' }
   if (SALDO.test(t) && !GASTO.test(t)) return { funcao: 'saldo_do_casal' }
 
   const doOutro = cita(t, parceiro) && !NOS.test(t)

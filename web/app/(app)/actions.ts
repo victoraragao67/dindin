@@ -14,10 +14,13 @@ import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje, somarDias } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { IGUAIS_PARA_OFERECER, iguaisSeguidas } from '@/lib/contas/agrupar'
+import { semTabela } from '@/lib/contas/pendentes'
 import type { RespostaConfirmar } from '@/lib/contas/estado'
 import { todayBRTStr } from '@/lib/date'
 import type { LinhaLista } from '@/lib/mercado/lista'
 import { buscarSaldo } from '@/lib/perguntas/buscar'
+import { MAX_AMIGOS, type Racha } from '@/lib/racha/dividir'
+import { lerRachaDoBanco } from '@/lib/racha/ler'
 import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type Correcao } from '@/lib/notinha'
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -134,6 +137,9 @@ export async function atualizarGasto(id: string, input: NovoGastoInput): Promise
 
   const pagadorId = await resolverPagadorId(pagador_apelido)
   if (!pagadorId) return { error: 'Usuário não encontrado.' }
+
+  const rachado = await editarRachado(id, parsed.data, pagadorId)
+  if (rachado) return rachado
 
   const supabase = createClient()
 
@@ -1472,4 +1478,183 @@ export async function concluirRevisao(): Promise<ActionResult> {
     .update({ revisada_em: todayBRTStr() }).eq('casal_id', casal.casalId).eq('assinatura', true)
   if (error) throw new Error(`[concluirRevisao] ${error.code}`)
   return { data: { id: casal.casalId } }
+}
+
+// ── Rachar com amigos ─────────────────────────────────────────
+
+const PlanoRachaSchema = z.object({
+  titulo: z.string().trim().min(1, 'Dê um nome ao racha.').max(60, 'Nome longo demais.'),
+  pessoas: z.array(z.object({
+    nome: z.string().trim().min(1, 'Falta o nome de um amigo.').max(40, 'Nome longo demais.'),
+    valor_centavos: z.number().int().positive('A parte de cada amigo precisa ser maior que zero.').max(5_000_000),
+  })).min(1, 'Diga com quantos amigos.').max(MAX_AMIGOS, `São no máximo ${MAX_AMIGOS} amigos.`),
+  lembrar: z.union([z.literal(3), z.literal(7)]).nullable(),
+  divisao: z.enum(['50_50', 'so_pagador', 'so_outro']).optional(),
+})
+const RacharSchema = z.object({
+  /** O gasto que nasceu desta captura, ou o próprio gasto */
+  captura_id: z.string().uuid().optional(),
+  gasto_id: z.string().uuid().optional(),
+  escopo: z.enum(['casal', 'pessoal']),
+  plano: PlanoRachaSchema,
+}).refine(p => !!p.captura_id !== !!p.gasto_id)
+
+export type RachaResult = { data: Racha | null; error?: never } | { error: string; data?: never }
+
+const ERROS_RACHA: Record<string, string> = {
+  gasto_indisponivel:      'Este gasto não está mais registrado.',
+  gasto_parcelado:         'Compra parcelada ainda não dá para rachar.',
+  pessoas_invalidas:       'Confira os amigos e os valores.',
+  soma_maior_que_a_compra: 'Os amigos não podem pagar a compra inteira.',
+  ja_recebeu:              'Alguém já pagou. Volte o pagamento antes de desfazer.',
+  racha_indisponivel:      'Este racha foi desfeito.',
+}
+
+/** Só o código vai para o log: a mensagem pode trazer nome ou valor */
+function erroDoRacha(onde: string, erro: { code: string; message: string }): { error: string } {
+  const conhecido = Object.keys(ERROS_RACHA).find(k => erro.message.includes(k))
+  if (conhecido) return { error: ERROS_RACHA[conhecido] }
+  console.error(`[${onde}]`, erro.code)
+  return { error: 'Não consegui agora. Tente de novo.' }
+}
+
+function revalidarRacha() {
+  revalidatePath('/painel')
+  revalidatePath('/gastos')
+}
+
+/**
+ * Deixa no gasto só a parte de casa; a dos amigos vira "a receber" de quem pagou.
+ * Repetir devolve o racha que já existe: a primeira resposta pode ter se perdido.
+ */
+export async function racharGasto(input: z.input<typeof RacharSchema>): Promise<RachaResult> {
+  const parsed = RacharSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Pedido inválido.' }
+  const { captura_id, escopo, plano } = parsed.data
+  const db = createClient()
+
+  let gasto = parsed.data.gasto_id
+  if (captura_id) {
+    const { data, error } = escopo === 'pessoal'
+      ? await db.from('gastos_pessoais').select('id').eq('captura_id', captura_id).maybeSingle()
+      : await db.from('capturas').select('id:expense_id').eq('id', captura_id).eq('escopo', 'casal').maybeSingle()
+    if (error) return erroDoRacha('racharGasto', error)
+    gasto = (data as unknown as { id: string | null } | null)?.id ?? undefined
+  }
+  if (!gasto) return { error: ERROS_RACHA.gasto_indisponivel }
+
+  // Só um dos dois participou: a parte de casa é só dessa pessoa
+  let voltar: { divisao: string; split_pagador_pct: number | null } | null = null
+  if (escopo === 'casal' && plano.divisao) {
+    const antes = await db.from('expenses').select('divisao, split_pagador_pct').eq('id', gasto).maybeSingle()
+    if (antes.error) return erroDoRacha('racharGasto', antes.error)
+    if (antes.data && antes.data.divisao !== plano.divisao) {
+      voltar = antes.data
+      const { error } = await db.from('expenses').update({ divisao: plano.divisao, split_pagador_pct: null }).eq('id', gasto)
+      if (error) return erroDoRacha('racharGasto', error)
+    }
+  }
+
+  const { data: id, error } = await db.rpc('rachar_gasto', {
+    p_escopo: escopo, p_gasto_id: gasto, p_titulo: plano.titulo, p_pessoas: plano.pessoas,
+    p_cobrar_em: plano.lembrar && somarDias(todayBRTStr(), plano.lembrar),
+  })
+  let rachaId = id as string | null
+  if (error) {
+    if (voltar) await db.from('expenses').update(voltar).eq('id', gasto)
+    if (!error.message.includes('ja_rachado')) return erroDoRacha('racharGasto', error)
+    const { data } = await db.from('rachas').select('id').eq(escopo === 'casal' ? 'expense_id' : 'gasto_pessoal_id', gasto).maybeSingle()
+    rachaId = data?.id ?? null
+  }
+  revalidarRacha()
+  const racha = rachaId && await lerRachaDoBanco(db, rachaId)
+  return racha ? { data: racha } : { error: 'Não consegui agora. Tente de novo.' }
+}
+
+/** "Certo" do cartão com racha: registra o gasto inteiro e, em seguida, racha. */
+export async function confirmarERachar(
+  id: string, escopo: Escopo, gasto: NovoGastoInput, opcoes: OpcoesConfirmar, plano: z.input<typeof PlanoRachaSchema>,
+): Promise<Awaited<ReturnType<typeof confirmarCaptura>> & { racha?: RachaResult }> {
+  const r = escopo === 'pessoal' ? await confirmarCapturaPessoal(id, gasto, opcoes) : await confirmarCaptura(id, gasto, opcoes)
+  if (!r.data) return r
+  // O gasto já está registrado: se rachar falhar, ele fica inteiro e a pessoa tenta de novo
+  const racha = await racharGasto({ escopo, gasto_id: r.data.id, plano })
+    .catch((): RachaResult => ({ error: 'Não consegui agora. Tente de novo.' }))
+  return { ...r, racha }
+}
+
+const MarcarRachaSchema = z.object({
+  racha_id: z.string().uuid(),
+  pessoas: z.array(z.string().uuid()).min(1).max(MAX_AMIGOS),
+  status: z.enum(['falta', 'pago', 'perdoado']),
+})
+
+/** Pagou, não vai pagar, ou desfazer. Quem não vai pagar volta para o gasto. */
+export async function marcarRacha(input: z.infer<typeof MarcarRachaSchema>): Promise<RachaResult> {
+  const parsed = MarcarRachaSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Pedido inválido.' }
+  const { racha_id, pessoas, status } = parsed.data
+  const db = createClient()
+  for (const p_pessoa_id of pessoas) {
+    // Repetir não muda nada: se parar no meio, tocar de novo completa
+    const { error } = await db.rpc('marcar_racha_pessoa', { p_pessoa_id, p_status: status })
+    if (error) return erroDoRacha('marcarRacha', error)
+  }
+  revalidarRacha()
+  return { data: await lerRachaDoBanco(db, racha_id) }
+}
+
+const LembrarRachaSchema = z.object({ racha_id: z.string().uuid(), dias: z.union([z.literal(3), z.literal(7)]).nullable() })
+
+export async function lembrarRacha(input: z.infer<typeof LembrarRachaSchema>): Promise<RachaResult> {
+  const parsed = LembrarRachaSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Pedido inválido.' }
+  const { racha_id, dias } = parsed.data
+  const db = createClient()
+  const { error } = await db.rpc('lembrar_racha', { p_racha_id: racha_id, p_cobrar_em: dias && somarDias(todayBRTStr(), dias) })
+  if (error) return erroDoRacha('lembrarRacha', error)
+  return { data: await lerRachaDoBanco(db, racha_id) }
+}
+
+/** O gasto volta ao valor da compra inteira. Recusado se alguém já pagou. */
+export async function desfazerRacha(input: { racha_id: string }): Promise<RachaResult> {
+  const id = z.string().uuid().safeParse(input.racha_id)
+  if (!id.success) return { error: 'Pedido inválido.' }
+  const { error } = await createClient().rpc('desfazer_racha', { p_racha_id: id.data })
+  // Já desfeito: a resposta anterior pode ter se perdido
+  if (error && !error.message.includes('racha_indisponivel')) return erroDoRacha('desfazerRacha', error)
+  revalidarRacha()
+  return { data: null }
+}
+
+/**
+ * Gasto rachado não troca de valor, de quem pagou nem de dia: o "a receber" é
+ * de quem pagou, e as parcelas não mudam pela sessão. null = não é rachado.
+ */
+async function editarRachado(id: string, novo: z.infer<typeof NovoGastoSchema>, pagadorId: string): Promise<ActionResult | null> {
+  const db = createClient()
+  const { data: racha, error } = await db.from('rachas').select('id').eq('expense_id', id).maybeSingle()
+  // 056 ainda não aplicada: não há racha nenhum
+  if (error && !semTabela(error)) return { error: 'Erro ao salvar alterações. Tente novamente.' }
+  if (!racha) return null
+
+  const { data: atual } = await db.from('expenses').select('valor_total_centavos, pagador_id, data_compra').eq('id', id).maybeSingle()
+  if (!atual) return { error: 'Erro ao salvar alterações. Tente novamente.' }
+  if (novo.valor_total_centavos !== atual.valor_total_centavos || pagadorId !== atual.pagador_id || novo.parcelas !== 1) {
+    return { error: 'Este gasto foi rachado. Desfaça o racha para mudar o valor.' }
+  }
+  if (novo.data_compra && novo.data_compra !== atual.data_compra) {
+    return { error: 'Este gasto foi rachado. Desfaça o racha para mudar a data.' }
+  }
+  // No próprio gasto: recriar, como nos outros, soltaria o racha
+  const { data, error: falha } = await db.from('expenses').update({
+    categoria_id: novo.categoria_id, descricao: novo.descricao || null, divisao: novo.divisao,
+    split_pagador_pct: novo.divisao === 'customizada' ? novo.split_pagador_pct : null,
+  }).eq('id', id).select('id')
+  if (falha || !data?.length) {
+    if (falha) console.error('[editarRachado]', falha.code)
+    return { error: 'Erro ao salvar alterações. Tente novamente.' }
+  }
+  revalidarRacha()
+  return { data: { id } }
 }

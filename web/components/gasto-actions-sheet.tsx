@@ -18,6 +18,8 @@ export type GastoSelecionado = {
   divisao: '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
   split_pagador_pct: number | null
   data_compra: string
+  /** Rachado com amigos */
+  rachado?: boolean
 }
 
 type Props = {

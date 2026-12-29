@@ -18,6 +18,8 @@ const regra = (texto: string) => curta(perguntaPorRegra({ texto, hoje: HOJE, cat
 
 describe('regras: da pergunta para a função', () => {
   it.each([
+    ['Quem me deve?', 'a_receber'], ['quem ainda me deve', 'a_receber'], ['falta alguém pagar?', 'a_receber'], ['quem falta pagar?', 'a_receber'],
+    ['quanto meus amigos me devem?', 'a_receber'], ['tenho algo a receber?', 'a_receber'],
     ['Quanto a gente se deve?', 'saldo_do_casal'], ['quanto eu devo?', 'saldo_do_casal'], ['quanto devo pro Beto', 'saldo_do_casal'],
     ['Quem deve pra quem?', 'saldo_do_casal'], ['o Beto me deve quanto?', 'saldo_do_casal'], ['quanto o Beto deve?', 'saldo_do_casal'],
     ['quanto devo pagar pro Beto?', 'saldo_do_casal'], ['saldo', 'saldo_do_casal'], ['estamos quites?', 'saldo_do_casal'],

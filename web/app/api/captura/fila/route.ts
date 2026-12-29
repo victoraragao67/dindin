@@ -2,10 +2,11 @@ import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import {
-  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, corrigirNotinha, desfazerCaptura, descartarCaptura, esquecerCategoria, guardarCaptura, juntarNotinha,
+  ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, confirmarERachar, corrigirNotinha, desfazerCaptura, descartarCaptura, esquecerCategoria, guardarCaptura, juntarNotinha,
   type NovoGastoInput,
 } from '@/app/(app)/actions'
 import type { Correcao } from '@/lib/notinha'
+import type { PlanoRacha } from '@/lib/racha/dividir'
 
 /**
  * POST /api/captura/fila — recebe a fila do aparelho.
@@ -33,6 +34,8 @@ const Corpo = z.discriminatedUnion('acao', [
     // Ausente = versão anterior do app, que não sabe mostrar a pergunta
     mesmo_assim: z.boolean().default(true),
     corrigiu: z.boolean().default(false),
+    // Também validado pela action
+    racha: z.custom<PlanoRacha>(v => typeof v === 'object' && v !== null).optional(),
   }),
   z.object({ acao: z.literal('descartar'), ...base }),
   z.object({ acao: z.literal('desfazer'), ...base }),
@@ -84,6 +87,8 @@ export async function POST(request: Request) {
       })
     : pedido.acao === 'descartar' ? await descartarCaptura(pedido.id)
     : pedido.acao === 'juntar' ? await juntarNotinha(pedido.id, pedido.alvo)
+    : pedido.racha
+      ? await confirmarERachar(pedido.id, pedido.escopo, pedido.gasto, { mesmoAssim: pedido.mesmo_assim, corrigiu: pedido.corrigiu }, pedido.racha)
     : pedido.escopo === 'pessoal' ? await confirmarCapturaPessoal(pedido.id, pedido.gasto, { corrigiu: pedido.corrigiu })
     : await confirmarCaptura(pedido.id, pedido.gasto, { mesmoAssim: pedido.mesmo_assim, corrigiu: pedido.corrigiu })
   // Já existe uma compra igual do casal: nada foi registrado, e a pessoa decide
@@ -92,6 +97,7 @@ export async function POST(request: Request) {
     return Response.json({
       status: { ajustar: 'pendente', confirmar: 'confirmada', descartar: 'descartada', juntar: 'descartada' }[pedido.acao],
       ...(r.data && 'aprendido' in r.data && { aprendido: r.data.aprendido }),
+      racha: 'racha' in r ? r.racha : undefined,
     })
   }
 
