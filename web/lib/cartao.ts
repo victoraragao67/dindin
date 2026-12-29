@@ -1,5 +1,5 @@
 import type { NovoGastoInput } from '@/app/(app)/actions'
-import { escopoDoTexto, temAssunto, type Escopo } from './captura/escopo'
+import { sinalDeEscopo, temAssunto, type Escopo } from './captura/escopo'
 import { porRegra, type Interpretacao, type Pessoa } from './captura/regra'
 import { numerosDoTexto, parcelasDoTexto } from './captura/texto'
 import type { DadosCasca } from './casca'
@@ -71,13 +71,13 @@ export function proximaDivisao(atual: Pessoa | null, eu: Pessoa, parceiro: Pesso
 }
 
 /** "45", "foi 45,90", "300 em 3x": resposta para "Quanto foi?". Com outro assunto, é outro gasto. */
-export function respostaDeValor(texto: string): { ajuste: Ajuste; escopo: Escopo | null } | null {
+export function respostaDeValor(texto: string): { ajuste: Ajuste; sinal: { escopo: Escopo; duvida: boolean } | null } | null {
   const valores = new Set(numerosDoTexto(texto).map(n => n.centavos))
   if (valores.size !== 1 || temAssunto(texto)) return null
   const parcelas = parcelasDoTexto(texto)
   return {
     ajuste: { valor_centavos: Array.from(valores)[0], ...(parcelas && { parcelas }) },
-    escopo: escopoDoTexto(texto),
+    sinal: sinalDeEscopo(texto),
   }
 }
 

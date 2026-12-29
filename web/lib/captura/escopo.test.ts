@@ -102,3 +102,53 @@ describe('vários gastos', () => {
     expect(separar(texto)).toHaveLength(1)
   })
 })
+
+describe('sinais que só sugerem pessoal', () => {
+  it.each([
+    '300 presente pra Bia', '120 de presentes', '90 numa surpresa', '50 é segredo', '200 aula particular',
+    '300 na loja, não conta pra ela', '300 na loja não fala pro Beto', '300 na loja, não mostra para o Beto',
+    '300 na loja, não é pra contar nada pra ela',
+    '300 no meu tênis', '80 roupa minha', '40 meu', '100 nos meus livros', '60 na minha academia no meu cartão',
+    '300 dividir em 3x no meu tênis', '300 presente pra minha mãe',
+  ])('pessoal com aviso: %s', texto => expect(separar(texto)).toEqual([[texto, 'pessoal', 'duvida']]))
+
+  it.each([
+    '80 no mercado do meu bolso', '80 no mercado no meu cartão', '80 no mercado, minha parte', '80 no mercado, minha vez',
+    '80 na farmácia da minha mãe', '50 pro meu irmão', '90 jantar com meus pais', '70 com as minhas tias',
+    '80 no mercado que não conta',
+  ])('não é sinal: %s', texto => expect(separar(texto)).toEqual([[texto, 'casal']]))
+
+  it.each([
+    '300 no nosso presente', '90 no presente, dividir', '80 surpresa da casa', '100 no meu tênis, dividir', '80 roupa minha, da casa',
+  ])('"nosso", "da casa" e "dividir" vencem: %s', texto => expect(separar(texto, 'pessoal')).toEqual([[texto, 'casal']]))
+
+  it.each(['300 no nosso presente, só meu', '80 da casa pra mim', '80 da casa, pessoal'])(
+    'mas não vencem o que é dito com todas as letras: %s',
+    texto => expect(separar(texto)).toEqual([[texto, 'pessoal']]),
+  )
+})
+
+describe('sinais sugeridos com vários gastos', () => {
+  it.each([
+    '80 no mercado nosso e 40 meu', '40 meu e 80 no mercado nosso', '80 no mercado nosso 40 meu', '80 da casa no mercado, 40 minha',
+    '40 no mercado nosso e 40 meu', '80 no mercado e 40 meu',
+  ])('sem separar, tudo pessoal: %s', texto => expect(separar(texto)).toEqual([[texto, 'pessoal', 'duvida']]))
+
+  it('o que diz qual foi a compra vale só para ela', () => {
+    expect(separar('80 no mercado e 300 no meu tênis')).toEqual([['80 no mercado', 'casal'], ['300 no meu tênis', 'pessoal', 'duvida']])
+    expect(separar('presente 300 e mercado 80')).toEqual([['presente 300', 'pessoal', 'duvida'], ['mercado 80', 'casal']])
+    expect(separar('80 no mercado e 60 na academia, esse é meu')[0]).toEqual(['80 no mercado', 'casal'])
+    expect(separar('80 no mercado nosso e 60 de roupa minha')).toEqual([
+      ['80 no mercado nosso', 'casal'], ['60 de roupa minha', 'pessoal', 'duvida'],
+    ])
+  })
+
+  it.each([
+    '80 no mercado e 300 na loja, não conta pra ela', '80 no mercado e 300 na loja não conta pra ela',
+    'segredo: 300 na loja e 80 no mercado', '80 no mercado e 60 na academia, tudo meu', '80 no mercado e 60 na academia meu',
+  ])('o que pode falar de todos torna tudo pessoal: %s', texto => {
+    const r = separar(texto)
+    expect(r).toHaveLength(2)
+    expect(r.every(g => g[1] === 'pessoal' && g[2] === 'duvida')).toBe(true)
+  })
+})

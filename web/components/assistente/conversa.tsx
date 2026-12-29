@@ -238,7 +238,7 @@ export function Conversa() {
     if (ultimo && !ultimo.feito && !ultimo.decisao && lerCartao(ultimo, dados).valor === null) {
       const resposta = respostaDeValor(texto)
       if (resposta) {
-        if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...(resposta.escopo && { escopo: resposta.escopo }) })) limpar()
+        if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
         return
       }
     }
@@ -277,9 +277,9 @@ export function Conversa() {
     }
   }
 
-  const ajustar = (item: ItemFila, { escopo: novo, ajuste }: { escopo?: Escopo; ajuste?: Ajuste }) => decidir(item, {
+  const ajustar = (item: ItemFila, { escopo: novo, duvida = false, ajuste }: { escopo?: Escopo; duvida?: boolean; ajuste?: Ajuste }) => decidir(item, {
     versao: Date.now(),
-    ...(novo && { escopo: novo, duvida: false }),
+    ...(novo && { escopo: novo, duvida }),
     ...(ajuste && { ajuste: { ...item.ajuste, ...ajuste } }),
   })
 

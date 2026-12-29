@@ -94,7 +94,7 @@ export function CartaoGasto({
 
       {pessoal && item.duvida && aberto && (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          Não ficou claro de quem era cada gasto, então deixei só para você. Se for do casal, toque em “Só meu”.
+          Não ficou claro se este gasto é só seu ou do casal, então deixei só para você. Se for do casal, toque em “Só meu”.
         </p>
       )}
       {item.erro && <p role="alert" className="text-sm" style={{ color: 'var(--erro)' }}>{item.erro}</p>}

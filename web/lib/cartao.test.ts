@@ -48,8 +48,9 @@ describe('respostaDeValor', () => {
     ['foi 45,90', { valor_centavos: 4590 }, null],
     ['R$ 30 reais', { valor_centavos: 3000 }, null],
     ['300 em 3x', { valor_centavos: 30000, parcelas: 3 }, null],
-    ['45, só meu', { valor_centavos: 4500 }, 'pessoal'],
-  ])('%s', (texto, ajuste, escopo) => expect(respostaDeValor(texto)).toEqual({ ajuste, escopo }))
+    ['45, só meu', { valor_centavos: 4500 }, { escopo: 'pessoal', duvida: false }],
+    ['45, meu', { valor_centavos: 4500 }, { escopo: 'pessoal', duvida: true }],
+  ])('%s', (texto, ajuste, sinal) => expect(respostaDeValor(texto)).toEqual({ ajuste, sinal }))
   it.each(['60 na academia', 'na farmácia', '30 e 50', 'ok'])('não é resposta: %s', t => expect(respostaDeValor(t)).toBeNull())
 })
 
