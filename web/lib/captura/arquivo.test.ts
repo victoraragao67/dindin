@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { medidas, relogio } from '../arquivo-local'
 import { contarEnvios, tipoDoConteudo } from './arquivo'
 import { lerAudio } from './audio'
-import { lerNotinha } from './ler-notinha'
+import { grupoDoItem, lerNotinha } from './ler-notinha'
 import type { ContextoCaptura } from './regra'
 
 const ia = vi.fn()
@@ -113,7 +113,7 @@ describe('notinha', () => {
 
   it('grupo, unidade e quantidade fora da lista viram o padrão; desconto sai', async () => {
     const r = await ler({ itens: [
-      { ...item, grupo: 'Eletro', unidade: 'caixa', quantidade: 12 },
+      { ...item, nome_padrao: 'Parafuso', grupo: 'Eletro', unidade: 'caixa', quantidade: 12 },
       { ...item, unidade: 'kg', quantidade: 1.2345 },
       { ...item, nome_padrao: 'Desconto', valor_reais: -5 },
     ] })
@@ -133,4 +133,11 @@ describe('notinha', () => {
     ia.mockResolvedValue({ falha: 'cortada' })
     expect(await lerNotinha(ctx, arquivo)).toEqual({ falha: 'cortada' })
   })
+})
+
+it('grupo do item: "Outros" ou desconhecido da IA passa pelo dicionário', () => {
+  expect(grupoDoItem('Outros', 'Presunto parma Sadia Speciale 100 g')).toBe('Frios')
+  expect(grupoDoItem('Utilidades', 'Filme poliester churrasco 45 cm')).toBe('Casa')
+  expect(grupoDoItem(null, 'Parafuso')).toBe('Outros')
+  expect(grupoDoItem('carnes', 'Presunto')).toBe('Carnes')
 })

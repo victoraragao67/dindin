@@ -2,6 +2,7 @@ import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { DadosCasca, Pendente, TipoCaptura } from './casca'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
+import { faltaSubir, LISTA_VAZIA, type ListaGuardada } from './mercado/lista'
 import type { Correcao, ItemNota } from './notinha'
 
 /**
@@ -54,6 +55,11 @@ export type ItemFila = {
   versao: number
   versaoServidor: number
   /** O que a pessoa tocou. Vale sobre qualquer sugestão que chegar depois. */
+  /**
+   * Gasto de "Terminei a compra": depois de confirmado, fecha a lista.
+   * Com notinha a pessoa confere os itens; sem, saem os que estavam no carrinho.
+   */
+  compra: { notinha: true } | { notinha: false; chaves: string[] } | null
   decisao: { tipo: 'confirmar'; gasto: NovoGastoInput } | { tipo: 'descartar' } | { tipo: 'desfazer' } | null
   feito: Desfecho | null
   erro: string | null
@@ -68,7 +74,7 @@ export function novoItem(
     tipo: 'texto', loja: null, itens: [],
     tentado: false, enviado: false, refinado: false,
     sugestao: null, ajuste: {}, versao: 0, versaoServidor: 0,
-    decisao: null, feito: null, erro: null,
+    compra: null, decisao: null, feito: null, erro: null,
     ...extra,
   }
 }
@@ -83,6 +89,9 @@ export function itemDoServidor(p: Pendente, usuario: string): ItemFila {
 
 /** Mudou no cartão e o servidor ainda não sabe */
 const ajustePendente = (i: ItemFila) => i.versao !== i.versaoServidor
+
+/** Gasto da compra registrado, e a lista ainda não foi fechada */
+export const compraAberta = (i: ItemFila) => !!i.compra && i.feito === 'confirmada' && i.escopo === 'casal'
 
 /** Some ao sair da conta sem ter chegado ao servidor? */
 export const naoEnviado = (i: ItemFila) => !i.feito && (!i.enviado || i.decisao !== null || ajustePendente(i))
@@ -185,21 +194,52 @@ export async function lerUltimosDados(): Promise<DadosCasca | null> {
   })
 }
 
+const chaveLista = (usuario: string) => `lista:${usuario}`
+
 /** Guarda os dados de quem está na sessão e apaga os de qualquer outra pessoa. */
 export async function guardarDados(dados: DadosCasca): Promise<void> {
   return transacao<void>('dados', 'readwrite', s => {
-    s.clear()
-    s.put(dados, dados.eu.id)
-    s.put(dados.eu.id, ULTIMO)
+    const lista = s.get(chaveLista(dados.eu.id))
+    lista.onsuccess = () => {
+      s.clear()
+      s.put(dados, dados.eu.id)
+      s.put(dados.eu.id, ULTIMO)
+      if (lista.result) s.put(lista.result, chaveLista(dados.eu.id))
+    }
   })
 }
 
-/** Quantos gastos se perderiam se o aparelho fosse limpo agora. */
+/** Lê e grava a lista de compras na mesma transação: toque e rede não se atropelam. */
+export async function mudarLista(usuario: string, fazer: (l: ListaGuardada) => ListaGuardada): Promise<ListaGuardada> {
+  return transacao<ListaGuardada>('dados', 'readwrite', (s, devolver) => {
+    const r = s.get(chaveLista(usuario))
+    r.onsuccess = () => {
+      const nova = fazer((r.result as ListaGuardada | undefined) ?? LISTA_VAZIA)
+      s.put(nova, chaveLista(usuario))
+      devolver(nova)
+    }
+  })
+}
+
+/** Quantas mudanças da lista ainda não subiram. */
+export async function listaPendente(usuario: string): Promise<number> {
+  return transacao<number>('dados', 'readonly', (s, devolver) => {
+    const r = s.get(chaveLista(usuario))
+    r.onsuccess = () => devolver(faltaSubir(r.result as ListaGuardada | undefined))
+  })
+}
+
+/** Quantos gastos e mudanças da lista se perderiam se o aparelho fosse limpo agora. */
 export async function contarNaoEnviados(): Promise<number> {
-  return transacao<number>('fila', 'readonly', (s, devolver) => {
+  const gastos = await transacao<number>('fila', 'readonly', (s, devolver) => {
     const r = s.getAll()
     r.onsuccess = () => devolver((r.result as ItemFila[]).filter(naoEnviado).length)
   })
+  const usuario = await transacao<string | undefined>('dados', 'readonly', (s, devolver) => {
+    const r = s.get(ULTIMO)
+    r.onsuccess = () => devolver(r.result)
+  })
+  return gastos + (usuario ? await listaPendente(usuario) : 0)
 }
 
 /** Ao sair da conta: fila, dados e o próprio banco. */
@@ -330,7 +370,7 @@ export async function refinarFila(
   }))
 }
 
-async function chamar<T>(url: string, corpo: unknown): Promise<Resposta<T>> {
+export async function chamar<T>(url: string, corpo: unknown): Promise<Resposta<T>> {
   let res: Response
   try {
     res = await fetch(url, {

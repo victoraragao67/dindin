@@ -1,0 +1,31 @@
+/** Os agentes que já existem. Um novo entra aqui, com a tela carregada sob demanda. */
+
+export type AgenteId = 'dindin' | 'mercado'
+
+export type Agente = {
+  id: AgenteId
+  nome: string
+  /** Fundo da aba ativa e do nome no cartão; o texto por cima é branco */
+  cor: string
+  /** Exemplo dentro do campo */
+  dica: string
+}
+
+export const AGENTES: Agente[] = [
+  { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: '80 no mercado' },
+  { id: 'mercado', nome: 'Mercado', cor: '#A04632', dica: 'Acabou o detergente' },
+]
+
+export const agente = (id: AgenteId) => AGENTES.find(a => a.id === id)!
+
+/**
+ * Tela e regras da lista, fora do peso da abertura. O nome fixo do arquivo é o
+ * que deixa a página inicial citá-lo, para ele ser guardado e abrir sem internet.
+ */
+export const carregarMercado = () => import(/* webpackChunkName: "mercado" */ '@/components/assistente/mercado')
+
+export type ModuloMercado = Awaited<ReturnType<typeof carregarMercado>>
+
+/** "?agente=mercado" → mercado; qualquer outra coisa é a conversa */
+export const agenteDaBusca = (busca: string): AgenteId =>
+  AGENTES.find(a => a.id === new URLSearchParams(busca).get('agente'))?.id ?? 'dindin'

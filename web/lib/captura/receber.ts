@@ -4,6 +4,7 @@ import { createClient } from '../supabase/server'
 import { getUser } from '../supabase/get-user'
 import { getCasal } from '../supabase/get-casal'
 import { todayBRTStr } from '../date'
+import type { AgenteId } from '../agentes/registro'
 import type { Arquivo } from '../llm/gemini'
 import type { ItemNota } from '../notinha'
 import { contarEnvios, LIMITE_BYTES, LIMITE_DIA, tipoDoConteudo, type TipoArquivo } from './arquivo'
@@ -29,6 +30,8 @@ export type RespostaArquivo =
   | { gastos: GastoDoArquivo[]; mensagem: string }
   /** Era a resposta de "Quanto foi?": completa a anotação que já existe */
   | { resposta: string }
+  /** Não era gasto (item da lista, pergunta): a conversa resolve com o texto */
+  | { fala: string }
 
 export type Envio = {
   db: ReturnType<typeof createClient>
@@ -37,6 +40,8 @@ export type Envio = {
   usuario: string
   escopo: Escopo
   respondendo: boolean
+  /** Aba aberta ao gravar. Ausente em versão anterior do app: tudo é gasto */
+  agente: AgenteId | null
   arquivo: Arquivo
   ctx: ContextoCaptura
   /** Hora da reserva: os gastos do mesmo envio repetem, para contar como um */
@@ -49,6 +54,7 @@ const Campos = z.object({
   data: z.string(),
   escopo: z.enum(['casal', 'pessoal']),
   respondendo: z.enum(['1']).optional(),
+  agente: z.enum(['dindin', 'mercado']).optional(),
 })
 
 /** Texto da linha enquanto o arquivo não foi lido */
@@ -74,10 +80,10 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   if (Number(request.headers.get('content-length') ?? 0) > LIMITE_BYTES[tipo] + 10_000) return recusar(413, grande)
 
   const form = await request.formData().catch(() => null)
-  const campos = Campos.safeParse(Object.fromEntries(['id', 'usuario', 'data', 'escopo', 'respondendo'].map(k => [k, form?.get(k) ?? undefined])))
+  const campos = Campos.safeParse(Object.fromEntries(['id', 'usuario', 'data', 'escopo', 'respondendo', 'agente'].map(k => [k, form?.get(k) ?? undefined])))
   const bruto = form?.get('arquivo')
   if (!campos.success || !bruto || typeof bruto === 'string') return recusar(422, 'Pedido inválido.')
-  const { id, usuario, data, escopo, respondendo } = campos.data
+  const { id, usuario, data, escopo, respondendo, agente } = campos.data
   if (usuario !== user.id) return recusar(409, 'Outra conta.')
 
   if (bruto.size > LIMITE_BYTES[tipo]) return recusar(413, grande)
@@ -130,7 +136,7 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   }
 
   return {
-    db, id, casalId: casal.casalId, usuario: user.id, escopo, respondendo: !!respondendo,
+    db, id, casalId: casal.casalId, usuario: user.id, escopo, respondendo: !!respondendo, agente: agente ?? null,
     arquivo: { mime, base64: bytes.toString('base64') }, ctx,
     criadoEm: principal?.created_at ?? reserva.data.created_at,
   }

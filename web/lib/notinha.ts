@@ -1,7 +1,8 @@
 /** Contas e textos da notinha. Sem I/O e sem zod: roda na tela e no servidor. */
 
 export const GRUPOS = [
-  'Carnes', 'Laticínios', 'Hortifrúti', 'Padaria', 'Mercearia', 'Bebidas', 'Congelados', 'Limpeza', 'Higiene', 'Pets', 'Outros',
+  'Carnes', 'Laticínios', 'Hortifrúti', 'Padaria', 'Mercearia', 'Bebidas', 'Congelados', 'Limpeza', 'Higiene', 'Pets',
+  'Frios', 'Casa', 'Outros',
 ] as const
 export const UNIDADES = ['un', 'kg', 'g', 'l', 'ml'] as const
 export const MAX_ITENS = 200

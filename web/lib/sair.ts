@@ -15,14 +15,14 @@ export function apagarCookiesDaSessao(doc: Pick<Document, 'cookie'>) {
 
 /**
  * Sai da conta e apaga o que o aparelho guardou dela.
- * Devolve false se a pessoa preferiu ficar para não perder gastos.
+ * Devolve false se a pessoa preferiu ficar para não perder o que anotou.
  */
 export async function sair(): Promise<boolean> {
   const n = await contarNaoEnviados().catch(() => 0)
   if (n > 0 && !window.confirm(
     n === 1
-      ? 'Há 1 gasto guardado só neste aparelho. Se você sair agora, ele se perde. Sair mesmo assim?'
-      : `Há ${n} gastos guardados só neste aparelho. Se você sair agora, eles se perdem. Sair mesmo assim?`,
+      ? 'Há 1 anotação guardada só neste aparelho. Se você sair agora, ela se perde. Sair mesmo assim?'
+      : `Há ${n} anotações guardadas só neste aparelho. Se você sair agora, elas se perdem. Sair mesmo assim?`,
   )) return false
 
   // Só avisa o servidor. Sem rede ele devolve { error }, sem lançar, e mantém a

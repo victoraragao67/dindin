@@ -7,7 +7,11 @@ import { IconeCadeado, IconeCamera, IconeEnviar, IconeMicrofone } from './icones
 type Props = {
   campo: RefObject<HTMLInputElement>
   pronto: boolean
-  escopo: Escopo
+  /** Exemplo dentro do campo */
+  dica: string
+  rotulo: string
+  /** null = a aba não escolhe de quem é (a lista é sempre dos dois) */
+  escopo: Escopo | null
   onEscopo: (e: Escopo) => void
   onEnviar: (texto: string) => void
   /** Ausente = o aparelho não grava, ou ainda não se sabe quem é: só texto */
@@ -15,16 +19,16 @@ type Props = {
   onFoto?: (foto: File) => void
 }
 
-export function Compositor({ campo, pronto, escopo, onEscopo, onEnviar, onFalar, onFoto }: Props) {
+export function Compositor({ campo, pronto, dica, rotulo, escopo, onEscopo, onEnviar, onFalar, onFoto }: Props) {
   const foto = useRef<HTMLInputElement>(null)
   return (
     <div className="shrink-0 px-4" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom))' }}>
-      <div role="group" aria-label="Para quem vai o próximo gasto" className="mb-2 flex gap-1.5">
+      {escopo && <div role="group" aria-label="Para quem vai o próximo gasto" className="mb-2 flex gap-1.5">
         <Opcao ativa={escopo === 'casal'} cor="var(--acao)" texto="#fff" onClick={() => onEscopo('casal')}>Do casal</Opcao>
         <Opcao ativa={escopo === 'pessoal'} cor="var(--ink)" texto="var(--card)" onClick={() => onEscopo('pessoal')}>
           <IconeCadeado />Só meu
         </Opcao>
-      </div>
+      </div>}
       <form
         onSubmit={e => { e.preventDefault(); onEnviar(campo.current?.value.trim() ?? '') }}
         className="flex items-center gap-2 rounded-full border border-[var(--border)] p-1.5 focus-within:border-[var(--acao)]"
@@ -57,8 +61,8 @@ export function Compositor({ campo, pronto, escopo, onEscopo, onEnviar, onFalar,
         <input
           ref={campo}
           type="text"
-          aria-label="O que você gastou"
-          placeholder={escopo === 'pessoal' ? '60 na academia' : '80 no mercado'}
+          aria-label={rotulo}
+          placeholder={dica}
           maxLength={500}
           autoComplete="off"
           enterKeyHint="send"

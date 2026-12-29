@@ -12,6 +12,7 @@ import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { todayBRTStr } from '@/lib/date'
+import type { LinhaLista } from '@/lib/mercado/lista'
 import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type Correcao } from '@/lib/notinha'
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -993,4 +994,102 @@ export async function getGastosDoMes(
   })
 
   return { data: items }
+}
+
+// ── Lista de compras (051) ────────────────────────────────────
+// Sempre do casal. Só a tela do assistente mostra a lista, e ela busca pela
+// rota: não há página para revalidar.
+
+const ItemListaSchema = z.object({
+  id:         z.string().uuid(),
+  nome:       z.string().trim().min(1, 'Diga o nome do item.').max(80, 'Nome muito longo.'),
+  quantidade: z.number().positive('Quantidade inválida.').max(9999, 'Quantidade inválida.'),
+  unidade:    z.enum(UNIDADES),
+  grupo:      z.enum(GRUPOS),
+  origem:     z.enum(['manual', 'sugestao']),
+})
+
+/** Devolve o id que vale: pode ser o do item igual que o outro já tinha pedido. */
+export async function adicionarItemLista(input: z.infer<typeof ItemListaSchema>): Promise<ActionResult> {
+  const parsed = ItemListaSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Item inválido.' }
+  const i = parsed.data
+
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const { data, error } = await createClient().rpc('adicionar_item_lista', {
+    p_id: i.id, p_casal_id: casal.casalId, p_nome: i.nome, p_quantidade: i.quantidade,
+    p_unidade: i.unidade, p_grupo: i.grupo, p_origem: i.origem,
+  })
+  if (error) throw new Error(`[adicionarItemLista] ${error.code}`)
+  return { data: { id: data as string } }
+}
+
+const MudancaListaSchema = z.object({
+  id:         z.string().uuid(),
+  status:     z.enum(['falta', 'carrinho', 'removido']).optional(),
+  quantidade: ItemListaSchema.shape.quantidade.optional(),
+  /** Há quantos ms a pessoa tocou: pode ter ficado sem internet */
+  ha:         z.number().min(0),
+})
+
+const COLUNAS_LISTA = 'id, nome, chave, quantidade, unidade, grupo, status, origem, criado_por'
+
+/**
+ * Marca, desmarca, remove ou muda a quantidade. Vale a última mudança: se o
+ * outro mexeu depois do toque, fica a dele, e a linha devolvida mostra isso.
+ */
+export async function mudarItemLista(
+  input: z.infer<typeof MudancaListaSchema>,
+): Promise<{ data: LinhaLista | null; error?: never } | { error: string; data?: never }> {
+  const parsed = MudancaListaSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Mudança inválida.' }
+  const { id, ha, ...mudanca } = parsed.data
+  const user = await getUser()
+  if (!user) return { error: 'Entre de novo.' }
+
+  const supabase = createClient()
+  if (Object.keys(mudanca).length > 0) {
+    const tocou = new Date(Math.max(0, Date.now() - ha)).toISOString()
+    const { error } = await supabase
+      .from('lista_itens')
+      .update(mudanca)
+      .eq('id', id)
+      // Comprado não reabre
+      .in('status', ['falta', 'carrinho', 'removido'])
+      // As próprias mudanças sobem em ordem: não competem entre si
+      .or(`updated_at.lte."${tocou}",alterado_por.eq.${user.id},and(alterado_por.is.null,criado_por.eq.${user.id})`)
+    // 23505: ao desfazer, já havia outro item aberto com o mesmo nome
+    if (error && error.code !== '23505') throw new Error(`[mudarItemLista] ${error.code}`)
+  }
+
+  const { data, error } = await supabase.from('lista_itens').select(COLUNAS_LISTA).eq('id', id).maybeSingle()
+  if (error) throw new Error(`[mudarItemLista] ler ${error.code}`)
+  return { data: data as LinhaLista | null }
+}
+
+const FecharCompraSchema = z.object({
+  ids:        z.array(z.string().uuid()).max(500),
+  data:       z.string(),
+  captura_id: z.string().uuid().nullable(),
+})
+
+/** "Terminei a compra". Repetir não muda nada: só fecha o que está aberto. */
+export async function fecharCompra(
+  input: z.infer<typeof FecharCompraSchema>,
+): Promise<{ data: { fechados: number }; error?: never } | { error: string; data?: never }> {
+  const parsed = FecharCompraSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Compra inválida.' }
+  const { ids, data, captura_id } = parsed.data
+
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const { data: fechados, error } = await createClient().rpc('fechar_compra', {
+    p_casal_id: casal.casalId, p_item_ids: ids, p_data: dataValidaOuHoje(data, todayBRTStr()), p_captura_id: captura_id,
+  })
+  if (error?.message.includes('captura_invalida')) return { error: 'Esta notinha não fecha a lista do casal.' }
+  if (error) throw new Error(`[fecharCompra] ${error.code}`)
+  return { data: { fechados: fechados as number } }
 }
