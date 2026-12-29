@@ -10,6 +10,9 @@ import { formatCurrency } from '@/lib/money'
 import {
   centavosDe, conferirSoma, GRUPOS, MAX_ITENS, paraCampo, porGrupo, quantidadeDe, textoQuantidade, UNIDADES, type Correcao,
 } from '@/lib/notinha'
+import { chamar } from '@/lib/fila-local'
+import { normalizar } from '@/lib/captura/texto'
+import type { Variacao } from '@/lib/perguntas/tipos'
 import { IconeVoltar } from './icones'
 
 type Props = {
@@ -30,6 +33,17 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
     if (d && !d.open) d.showModal()
     return () => d?.close()
   }, [])
+
+  // "R$ 0,60 mais caro que na última vez": só informa; sem internet, não aparece
+  const [variacoes, setVariacoes] = useState<Variacao[]>([])
+  const usuario = dados?.eu.id
+  useEffect(() => {
+    if (!usuario || !item.enviado || !item.itens.length) return
+    let vivo = true
+    void chamar<Variacao[]>('/api/perguntar', { acao: 'precos', usuario, captura_id: item.id })
+      .then(r => { if (vivo) setVariacoes('ok' in r ? r.ok : []) })
+    return () => { vivo = false }
+  }, [item.enviado, item.id, item.itens, usuario])
 
   const { lido, valor, categoria, pagador, deQuem, gasto } = lerCartao(item, dados)
   const { soma, confere } = conferirSoma(item.itens, valor)
@@ -97,6 +111,7 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
                       <li key={k} className="flex justify-between gap-4 border-t py-2.5 text-base" style={{ borderColor: 'var(--border)' }}>
                         <span className="min-w-0 [overflow-wrap:anywhere]">
                           {i.nome_padrao} <span className="text-sm" style={{ color: 'var(--muted)' }}>{textoQuantidade(i)}</span>
+                          <Variou v={variacoes.find(v => normalizar(v.nome).trim() === normalizar(i.nome_padrao).trim())} />
                         </span>
                         <span className="shrink-0">{formatCurrency(i.valor_centavos)}</span>
                       </li>
@@ -125,6 +140,16 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onCompletar, onCor
         )}
       </div>
     </dialog>
+  )
+}
+
+function Variou({ v }: { v: Variacao | undefined }) {
+  if (!v) return null
+  const por = v.unidade === 'un' ? '' : v.unidade === 'l' ? ' por litro' : ` por ${v.unidade}`
+  return (
+    <span className="block text-sm" style={{ color: v.centavos > 0 ? 'var(--erro)' : 'var(--ok)' }}>
+      {formatCurrency(Math.abs(v.centavos))} mais {v.centavos > 0 ? 'caro' : 'barato'}{por} que na última vez
+    </span>
   )
 }
 

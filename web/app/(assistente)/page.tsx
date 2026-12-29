@@ -14,12 +14,12 @@ export const dynamic = 'force-static'
 const TEMA = `try{var t=localStorage.getItem('${CHAVE_TEMA}');if(t)document.documentElement.dataset.theme=t}catch(e){}`
 
 /**
- * As contas, a lista e a notinha carregam sob demanda, mas precisam abrir sem internet. O
+ * O que carrega sob demanda também precisa abrir sem internet. O
  * service worker guarda os arquivos que esta página cita: aqui ela cita os delas.
  * A página é montada no build, depois de os arquivos existirem.
  */
 const PASTA = join(process.cwd(), '.next', 'static', 'chunks')
-const SOB_DEMANDA = existsSync(PASTA) ? readdirSync(PASTA).filter(f => /^(?:contas|mercado|notinha)\.[\w-]+\.js$/.test(f)) : []
+const SOB_DEMANDA = existsSync(PASTA) ? readdirSync(PASTA).filter(f => /^(?:contas|mercado|notinha|ouvindo|perguntas)\.[\w-]+\.js$/.test(f)) : []
 
 export default function AssistentePage() {
   return (

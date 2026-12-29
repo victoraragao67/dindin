@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { flushSync } from 'react-dom'
 import Link from 'next/link'
-import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, type AgenteId, type ModuloContas, type ModuloMercado } from '@/lib/agentes/registro'
+import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
-import { enviarArquivo, reduzirFoto, type EnvioLocal } from '@/lib/arquivo-local'
+import { enviarArquivo, podeGravar, reduzirFoto, type EnvioLocal } from '@/lib/arquivo-local'
 import { separarGastos, sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { assumirCampo } from '@/lib/campo'
 import { camposPendentes } from '@/lib/captura/regra'
@@ -26,13 +27,14 @@ import { FaixaAgentes } from './faixa-agentes'
 import { FalaCartao, type Fala } from './fala'
 import { IconeExemplo, IconePainel } from './icones'
 import type { Notinha as TelaNotinha } from './notinha'
-import { Ouvindo, podeGravar } from './ouvindo'
+import type { Ouvindo as TelaOuvindo } from './ouvindo'
 
 type ModalProps = Parameters<typeof ModalTipo>[0]
 type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; item?: ItemFila }
 
-/** Fora do peso da abertura; a página inicial cita o arquivo pelo nome */
+/** Fora do peso da abertura; a página inicial cita os arquivos pelo nome */
 const carregarNotinha = () => import(/* webpackChunkName: "notinha" */ './notinha')
+const carregarOuvindo = () => import(/* webpackChunkName: "ouvindo" */ './ouvindo')
 
 const AVISO_LISTA_MS = 5000
 const TENTAR_DE_NOVO_MS = 30_000
@@ -57,11 +59,12 @@ export function Conversa() {
   const [formulario, setFormulario] = useState<Formulario | null>(null)
   const [envios, setEnvios] = useState<EnvioLocal[]>([])
   const [grava, setGrava]   = useState(false)
-  const [ouvindo, setOuvindo] = useState(false)
+  const [ouvindo, setOuvindo] = useState<{ Tela: typeof TelaOuvindo } | null>(null)
   const [notinha, setNotinha] = useState<{ id: string; Tela: typeof TelaNotinha } | null>(null)
   const [agente, setAgente] = useState<AgenteId>('dindin')
   const [mercado, setMercado] = useState<ModuloMercado | null>(null)
   const [contas, setContas] = useState<ModuloContas | null>(null)
+  const [perguntas, setPerguntas] = useState<ModuloPerguntas | null>(null)
   /** Conta nova sendo conferida: o texto que a pessoa escreveu */
   const [rascunho, setRascunho] = useState<string | null>(null)
   const [falas, setFalas] = useState<Fala[]>([])
@@ -262,7 +265,11 @@ export function Conversa() {
 
   useEffect(() => {
     setPronto(true)
-    setGrava(podeGravar())
+    if (podeGravar()) {
+      setGrava(true)
+      // Já baixado quando a pessoa tocar
+      void carregarOuvindo().catch(() => {})
+    }
     assumirCampo(campo.current)
     try { if (localStorage.getItem(CHAVE_ESCOPO) === 'pessoal') setEscopo('pessoal') } catch {}
     // Só a abertura de verdade: voltar do Painel não conta
@@ -415,7 +422,8 @@ export function Conversa() {
   }
 
   function semMicrofone(motivo: string) {
-    setOuvindo(false)
+    // Fecha já: com o diálogo aberto, o campo não aceita foco
+    flushSync(() => setOuvindo(null))
     setAviso(motivo)
     // Depois de o diálogo devolver o foco
     setTimeout(() => campo.current?.focus())
@@ -492,9 +500,17 @@ export function Conversa() {
       setRascunho(texto)
       return trocar('contas')
     }
+    if (destino === 'pergunta') return perguntar(texto)
     const fala: Fala = { id: crypto.randomUUID(), texto, em: Date.now(), agente: aba, tipo: destino }
     if (destino === 'lista') return porNaLista(fala, false)
     setFalas(l => [...naAba(l, aba), fala])
+  }
+
+  /** A resposta é alta: aparece sempre na conversa, que é a tela inteira. */
+  function perguntar(texto: string) {
+    setFalas(l => [...l, { id: crypto.randomUUID(), texto, em: Date.now(), agente: 'dindin', tipo: 'pergunta' }])
+    carregarPerguntas().then(setPerguntas).catch(() => setAviso('Não consegui responder. Tente de novo com internet.'))
+    irParaConversa()
   }
 
   async function enviar(texto: string) {
@@ -611,7 +627,7 @@ export function Conversa() {
   )
 
   const parceiro = dados?.parceiro?.apelido
-  const exemplos = ['80 no mercado', `${parceiro ? `${parceiro} pagou ` : ''}45,90 de uber ontem`, '60 na academia, só meu']
+  const exemplos = [parceiro ? 'Quanto a gente se deve?' : 'Meus últimos gastos', 'Quanto eu gastei este mês?', '60 na academia, só meu']
   const Modal = formulario?.Modal
   const naLista = agente === 'mercado'
   const cartaoDaFala = (fala: Fala) => (
@@ -621,6 +637,7 @@ export function Conversa() {
       comBalao={fala.agente === 'dindin'}
       onGasto={() => { setFalas(l => l.filter(f => f.id !== fala.id)); void registrar(fala.texto) }}
       onLista={() => void porNaLista(fala, fala.tipo === 'privada')}
+      onPergunta={() => { setFalas(l => l.filter(f => f.id !== fala.id)); perguntar(fala.texto) }}
       onDispensar={() => setFalas(l => l.filter(f => f.id !== fala.id))}
       onDesfazer={() => {
         if (!dados) return
@@ -630,7 +647,11 @@ export function Conversa() {
           .catch(() => setAviso('Não consegui desfazer. Tente de novo.'))
       }}
       onVerLista={naLista ? undefined : () => trocar('mercado')}
-    />
+    >
+      {fala.tipo === 'pergunta' && dados && perguntas && (
+        <perguntas.Resposta id={fala.id} texto={fala.texto} dados={dados} onMudou={() => sincronizar(true)} onPerguntar={perguntar} />
+      )}
+    </FalaCartao>
   )
   const envioNaTela = (e: EnvioLocal) => (
     <EnvioArquivo
@@ -719,7 +740,10 @@ export function Conversa() {
                 <li key={ex}>
                   <button
                     type="button"
-                    onClick={() => { if (campo.current) { campo.current.value = ex; campo.current.focus() } }}
+                    onClick={() => {
+                      if (!/\d/.test(ex) && dados) return perguntar(ex)
+                      if (campo.current) { campo.current.value = ex; campo.current.focus() }
+                    }}
                     className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 text-left text-[15px] transition-opacity active:opacity-70"
                   >{ex}<IconeExemplo /></button>
                 </li>
@@ -757,18 +781,21 @@ export function Conversa() {
         pronto={pronto}
         dica={agente === 'contas' && !temContas ? 'Água vence dia 5, uns 80'
           : agente === 'dindin' && escopo === 'pessoal' ? '60 na academia' : dadosDo(agente).dica}
-        rotulo={naLista ? 'O que falta em casa' : agente === 'contas' ? 'Resposta ou conta nova' : 'O que você gastou'}
+        rotulo={naLista ? 'O que falta em casa' : agente === 'contas' ? 'Resposta ou conta nova' : 'Gasto ou pergunta'}
         escopo={agente === 'dindin' ? escopo : null}
         onEscopo={trocarEscopo}
         onEnviar={enviar}
-        onFalar={dados && grava ? () => { setAviso(''); setOuvindo(true) } : undefined}
+        onFalar={dados && grava ? () => {
+          setAviso('')
+          carregarOuvindo().then(m => setOuvindo({ Tela: m.Ouvindo })).catch(() => semMicrofone('Não consegui abrir o gravador. Pode digitar aqui.'))
+        } : undefined}
         onFoto={dados ? foto => void fotografar(foto, naLista && escopo === 'casal') : undefined}
       />
 
       {ouvindo && (
-        <Ouvindo
-          onPronto={(audio, segundos) => { setOuvindo(false); void mandarArquivo(novoEnvio('audio', audio, segundos)) }}
-          onCancelar={() => setOuvindo(false)}
+        <ouvindo.Tela
+          onPronto={(audio, segundos) => { setOuvindo(null); void mandarArquivo(novoEnvio('audio', audio, segundos)) }}
+          onCancelar={() => setOuvindo(null)}
           onErro={semMicrofone}
         />
       )}
