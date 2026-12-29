@@ -4,6 +4,10 @@ const BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 const MODELO_INSIGHT = 'gemini-2.5-flash-lite'
 /** Texto, áudio e foto da conversa. O raciocínio dele já vem no mínimo. */
 const modeloDaConversa = () => process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+/** Cota separada. Nunca o dos insights, que só tem 20 chamadas por dia. */
+const MODELO_RESERVA = 'gemini-3.1-flash-lite'
+/** Falha do lado do Google: outro modelo pode responder */
+const FORA_DO_AR = [500, 502, 503, 504]
 
 /** A chave vai no cabeçalho: URL aparece em log e em mensagem de erro. */
 function pedir(modelo: string, key: string, corpo: unknown, timeoutMs: number): Promise<Response> {
@@ -81,7 +85,7 @@ export async function lerComIA(
     generationConfig: { temperature: 0, maxOutputTokens: maxTokens, responseMimeType: 'application/json' },
   }
 
-  const tentar = async (modelo: string): Promise<LeituraIA & { espera?: number | null }> => {
+  const tentar = async (modelo: string): Promise<LeituraIA & { espera?: number | null; foraDoAr?: boolean }> => {
     const resta = ate - Date.now()
     if (resta < 1000) return { falha: 'indisponivel' }
     try {
@@ -90,7 +94,7 @@ export async function lerComIA(
       if (!res.ok) {
         // Só o código: a resposta pode repetir o que foi enviado
         console.error('[gemini]', modelo, res.status)
-        return { falha: 'indisponivel' }
+        return { falha: 'indisponivel', foraDoAr: FORA_DO_AR.includes(res.status) }
       }
       const c = (await res.json())?.candidates?.[0]
       if (c?.finishReason === 'MAX_TOKENS') return { falha: 'cortada' }
@@ -104,9 +108,12 @@ export async function lerComIA(
   const noLimite = (r: LeituraIA) => 'falha' in r && r.falha === 'limite'
 
   const primeira = await tentar(modeloDaConversa())
-  if (!noLimite(primeira)) return primeira
-  const reserva = await tentar(MODELO_INSIGHT)
+  const semResposta = 'falha' in primeira && primeira.foraDoAr
+  if (!noLimite(primeira) && !semResposta) return primeira
+  const reserva = await tentar(MODELO_RESERVA)
   if (!noLimite(reserva)) return reserva
+  // O principal caiu, não chegou ao limite: não é hora de dizer "limite de hoje"
+  if (semResposta) return { falha: 'indisponivel' }
 
   // Limite por minuto: espera o que o Google pediu, se ainda couber no tempo
   const espera = primeira.espera

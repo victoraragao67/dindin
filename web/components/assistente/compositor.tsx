@@ -32,11 +32,11 @@ export function Compositor({ campo, pronto, escopo, onEscopo, onEnviar, onFalar,
       >
         {onFoto && (
           <>
+            {/* Sem `capture`: o iPhone oferece a câmera e a galeria */}
             <input
               ref={foto}
               type="file"
               accept="image/*"
-              capture="environment"
               hidden
               onChange={e => {
                 const arquivo = e.target.files?.[0]

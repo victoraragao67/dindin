@@ -40,10 +40,36 @@ describe('lerComIA', () => {
     expect(modelos()).toEqual(['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'outro', 'gemini-2.5-flash-lite'])
   })
 
-  it('429 → tenta o outro modelo uma vez', async () => {
-    rede.mockResolvedValueOnce(limite('5s')).mockResolvedValueOnce(resposta('{"a":1}'))
+  it.each([429, 500, 502, 503, 504])('%i → tenta a reserva uma vez, e nunca o modelo dos insights', async status => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rede.mockResolvedValueOnce(new Response('{}', { status })).mockResolvedValueOnce(resposta('{"a":1}'))
     expect(await lerComIA('i', 'd', LIMITES)).toEqual({ ok: { a: 1 } })
-    expect(modelos()).toEqual(['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'])
+    expect(modelos()).toEqual(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'])
+  })
+
+  it.each([400, 403, 404])('%i não é queda: não gasta a reserva', async status => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rede.mockImplementation(async () => new Response('{}', { status }))
+    expect(await lerComIA('i', 'd', LIMITES)).toMatchObject({ falha: 'indisponivel' })
+    expect(rede).toHaveBeenCalledTimes(1)
+  })
+
+  it('os dois fora do ar, ou queda seguida de limite: indisponível, sem insistir', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const segunda of [new Response('', { status: 503 }), limite('1s')]) {
+      rede.mockReset().mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(segunda)
+      expect(await lerComIA('i', 'd', LIMITES)).toMatchObject({ falha: 'indisponivel' })
+      expect(rede).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it('a queda demorou demais: a reserva não passa do tempo total', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rede.mockImplementation(() => new Promise(ok => setTimeout(() => ok(new Response('', { status: 504 })), 44_500)))
+    const p = lerComIA('i', 'd', LIMITES)
+    await vi.advanceTimersByTimeAsync(44_600)
+    expect(await p).toMatchObject({ falha: 'indisponivel' })
+    expect(rede).toHaveBeenCalledTimes(1)
   })
 
   it('os dois no limite → espera o tempo indicado e tenta só mais uma vez', async () => {
@@ -69,8 +95,8 @@ describe('lerComIA', () => {
 
   it('erro, JSON inválido, sem rede ou sem chave: indisponível, sem lançar', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    rede.mockResolvedValueOnce(new Response('', { status: 500 })).mockResolvedValueOnce(resposta('{"a":')).mockRejectedValueOnce(new Error('rede'))
-    for (let i = 0; i < 3; i++) expect(await lerComIA('i', 'd', LIMITES)).toEqual({ falha: 'indisponivel' })
+    rede.mockResolvedValueOnce(new Response('', { status: 400 })).mockResolvedValueOnce(resposta('{"a":')).mockRejectedValueOnce(new Error('rede'))
+    for (let i = 0; i < 3; i++) expect(await lerComIA('i', 'd', LIMITES)).toMatchObject({ falha: 'indisponivel' })
     vi.stubEnv('GEMINI_API_KEY', '')
     expect(await lerComIA('i', 'd', LIMITES)).toEqual({ falha: 'indisponivel' })
     expect(rede).toHaveBeenCalledTimes(3)
