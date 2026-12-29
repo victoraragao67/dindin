@@ -82,6 +82,10 @@ function sinaisSoltos(t: string, parceiro: RegExp | null): { inicio: number; fim
     .map(m => ({ inicio: m.index!, fim: m.index! + m[0].length, frase: /^(?:nao|ninguem)/.test(m[0]) }))
 }
 
+/** "2 pizzas e 3 cocas por 90": 2 e 3 são quantidades, não valores */
+export const contaCoisas = (texto: string, bruto: string) =>
+  new RegExp(`(^|\\s)${bruto.replace(/\./g, '\\.')}\\s+(?!${LIGACAO}\\b)[a-z]`).test(normalizar(texto))
+
 type Trecho = { inicio: number; fim: number; texto: string; preco: boolean }
 
 const SEPARADOR = /[\n;]|,(?=\s)|\.(?=\s|$)|\s(?:e|mais)(?=\s)/gi
@@ -106,10 +110,7 @@ function trechos(texto: string, categorias: CategoriaCaptura[]): Trecho[] {
     const valor = valorPorRegra(t.texto, categorias)
     if (valor === null) continue
     const n = numerosDoTexto(t.texto).find(x => x.centavos === valor)!
-    // "2 pizzas e 3 cocas por 90": 2 e 3 são quantidades
-    const contaCoisas = !n.forte
-      && new RegExp(`(^|\\s)${n.bruto.replace(/\./g, '\\.')}\\s+(?!${LIGACAO}\\b)[a-z]`).test(normalizar(t.texto))
-    t.preco = !contaCoisas || (!temForte && valor >= 1000)
+    t.preco = n.forte || !contaCoisas(t.texto, n.bruto) || (!temForte && valor >= 1000)
   }
   return lista
 }

@@ -1,3 +1,4 @@
+import type { AgenteId } from './agentes/registro'
 import type { TipoArquivo } from './captura/arquivo'
 import type { RespostaArquivo } from './captura/receber'
 import type { Escopo } from './captura/escopo'
@@ -14,6 +15,10 @@ export type EnvioLocal = {
   segundos: number
   data: string
   escopo: Escopo
+  /** Aba aberta quando gravou ou fotografou */
+  agente: AgenteId
+  /** Foto pedida em "Terminei a compra" */
+  compra: boolean
   /** Anotação que esperava o valor quando a pessoa gravou */
   respondendo: string | null
   enviando: boolean
@@ -66,6 +71,7 @@ export async function enviarArquivo(
   corpo.set('usuario', usuario)
   corpo.set('data', e.data)
   corpo.set('escopo', e.escopo)
+  corpo.set('agente', e.agente)
   if (e.respondendo) corpo.set('respondendo', '1')
   corpo.set('arquivo', e.arquivo, e.tipo)
   let res: Response

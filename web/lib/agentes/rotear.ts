@@ -1,0 +1,64 @@
+import { contaCoisas } from '../captura/escopo'
+import { categoriaPorRegra, normalizar, numerosDoTexto, type CategoriaCaptura } from '../captura/texto'
+import type { AgenteId } from './registro'
+
+/**
+ * Para onde vai cada mensagem, decidido no aparelho. A pessoa não escolhe com
+ * quem falar: gasto é gasto em qualquer aba.
+ * Não importar zod, Supabase ou IA aqui: entra no peso da abertura.
+ */
+
+export type Destino = 'registro' | 'lista' | 'pergunta' | 'duvida'
+
+/** "1,5 kg", "500 g", "2 un": quantidade, nunca dinheiro */
+const MEDIDA = /\b\d+(?:[.,]\d+)?\s*(?:kg|quilos?|kilos?|g|gramas?|l|lt|litros?|ml|un|unidades?|duzias?)\b/g
+
+const JA_GASTOU = /\b(?:comprei|comprou|compramos|compraram|paguei|pagou|pagamos|gastei|gastou|gastamos|custou|custaram|fui|fomos|abasteci|abasteceu|abastecemos|almocei|almocamos|jantei|jantamos)\b/
+
+/** O que põe um item na lista. Usado também para achar onde o item começa. */
+export const PEDE_ITEM = new RegExp(
+  '\\b(?:'
+  + '(?:(?:ja|ta|esta|tao|estao)\\s+)*(?:acabou|acabaram|acabando|faltando)(?!\\s+(?:de\\s+\\w+r|agora|hoje|cedo)\\b)'
+  + '|(?<!nao\\s)faltam?(?!\\s+(?:pagar|pago|acertar|registrar|muito|pouco)\\b)'
+  + '|(?<!nao\\s)(?<!nao\\sprecisa\\s)(?:comprar|compre|compra)'
+  + '|(?<!nao\\s)precis(?:a|amos|o|ando)\\s+(?:comprar|de)'
+  + '|(?:estamos|estou|to|ta|tamos)\\s+sem'
+  + ')\\b',
+)
+export const NA_LISTA = /\b(?:n|pr|par)?a\s+(?:nossa\s+)?lista(?:\s+d[eo]\s+(?:compras?|mercado|supermercado))?\b/
+export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|adiciona|adicionar|inclui|incluir|anota|anotar)\b/
+
+const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
+
+const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
+
+export const pedeItem = (t: string) => PEDE_ITEM.test(t) || (MANDA_POR.test(t) && NA_LISTA.test(t))
+
+/** Há um valor em dinheiro? "2 detergentes" e "1 kg de carne" são quantidade. */
+function temValor(t: string, agente: AgenteId, categorias: CategoriaCaptura[]): boolean {
+  const semMedida = t.replace(MEDIDA, ' ')
+  const pedido = pedeItem(t)
+  return numerosDoTexto(semMedida).some(n => {
+    if (n.forte) return true
+    if (pedido) return !contaCoisas(semMedida, n.bruto) && n.centavos >= 1000
+    if (!contaCoisas(semMedida, n.bruto)) return true
+    // "80 mercado" é preço; "12 ovos", na lista, não
+    return n.centavos >= 1000 && (agente !== 'mercado' || categoriaPorRegra(semMedida, categorias, n.centavos) !== null)
+  })
+}
+
+export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCaptura[]): Destino {
+  const t = normalizar(texto).trim()
+  // "Pode pôr café na lista?" é pedido, não pergunta
+  const pergunta = PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t))
+  if (!pergunta && temValor(t, agente, categorias)) return 'registro'
+  if (pergunta) return 'pergunta'
+  if (JA_GASTOU.test(t)) return 'registro'
+  if (pedeItem(t)) return 'lista'
+  if (agente === 'mercado') {
+    const curto = t.split(/[,;\n]|\se\s/).every(p => p.trim().split(/\s+/).length <= 6)
+    return /[a-z]/.test(t) && curto && !VERBO.test(t.replace(/\s+e\s+/g, ', ')) ? 'lista' : 'duvida'
+  }
+  // "uber ontem": falta só o valor, e a conversa pergunta
+  return categoriaPorRegra(t, categorias, null) !== null ? 'registro' : 'duvida'
+}

@@ -147,6 +147,12 @@ Itens da notinha: nome impresso, nome padrão com o tamanho, grupo, quantidade, 
 
 **Áudio e foto** (`capturas.tipo`): o arquivo nunca é guardado, só a transcrição ou os itens. Antes de chamar a IA, a rota reserva a linha como `descartada` e `pessoal`, com o texto "Arquivo não lido": leitura que falha também conta no limite diário (60 áudios e 15 fotos por pessoa). Os gastos de um mesmo áudio têm o mesmo `created_at`.
 
+### `lista_itens` (migration 051)
+
+Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprado`, ou `removido`. Um só item aberto por `chave` (nome sem acento, em minúsculas) em cada casal. Entra por `adicionar_item_lista` (não duplica) e sai por `fechar_compra`, que recusa notinha pessoal ou descartada. Autor e casal não mudam. No aparelho, a lista é uma cópia que sobe quando há internet; vale a última mudança.
+
+`captura_itens.chave` é gerada de `nome_padrao`. `v_itens_de_sempre` junta notinhas confirmadas do casal e compras fechadas sem notinha; o intervalo médio aparece a partir de 3 compras em dias diferentes.
+
 ### `captura_tokens` (migration 048)
 Token do Atalho do iPhone. Só o SHA-256, um ativo por pessoa. Sem policies: acesso apenas via `service_role`.
 

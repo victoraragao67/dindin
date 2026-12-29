@@ -1,4 +1,5 @@
 import { revalidatePath } from 'next/cache'
+import { rotear } from '@/lib/agentes/rotear'
 import { lerAudio } from '@/lib/captura/audio'
 import { receberArquivo, recusar, salvarLidos, type RespostaArquivo } from '@/lib/captura/receber'
 import { respostaDeValor } from '@/lib/cartao'
@@ -29,6 +30,11 @@ export async function POST(request: Request) {
   // "Quanto foi?" respondido em voz alta: a reserva fica descartada
   if (envio.respondendo && respostaDeValor(lido.transcricao)) {
     return Response.json({ resposta: lido.transcricao } satisfies RespostaArquivo)
+  }
+
+  // "Acabou o café", ou pergunta: não é gasto, e a reserva fica descartada
+  if (envio.agente && ['lista', 'pergunta', 'duvida'].includes(rotear(lido.transcricao, envio.agente, envio.ctx.categorias))) {
+    return Response.json({ fala: lido.transcricao } satisfies RespostaArquivo)
   }
 
   const gastos = await salvarLidos(envio, lido.gastos.map(({ texto, escopo, duvida, ...sugestao }) => ({

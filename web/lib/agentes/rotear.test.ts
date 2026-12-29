@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { rotear, type Destino } from './rotear'
+import { agenteDaBusca, type AgenteId } from './registro'
+
+const categorias = [
+  { id: 1, nome: 'Mercado', aliases: ['supermercado', 'feira'] },
+  { id: 2, nome: 'Transporte', aliases: ['uber', '99', 'gasolina'] },
+  { id: 3, nome: 'Restaurante', aliases: ['ifood', 'pizza'] },
+]
+
+const FRASES: [string, AgenteId, Destino][] = [
+  // Gasto em qualquer aba
+  ['80 no mercado', 'dindin', 'registro'],
+  ['80 no mercado', 'mercado', 'registro'],
+  ['80 mercado', 'mercado', 'registro'],
+  ['Beto pagou 45,90 de uber ontem', 'mercado', 'registro'],
+  ['R$ 32 no café da esquina', 'mercado', 'registro'],
+  ['acabou a gasolina, abasteci 150', 'dindin', 'registro'],
+  ['20 no 99', 'dindin', 'registro'],
+  ['60 na academia, só meu', 'mercado', 'registro'],
+  ['2 pizzas por 90', 'mercado', 'registro'],
+  ['gastei 12 reais no pão', 'mercado', 'registro'],
+  ['comprei pão', 'dindin', 'registro'],
+  ['comprei detergente', 'mercado', 'registro'],
+  ['uber ontem', 'dindin', 'registro'],
+  // Item da lista
+  ['Acabou o detergente', 'dindin', 'lista'],
+  ['Acabou café, leite e 2 detergentes', 'dindin', 'lista'],
+  ['o leite tá acabando', 'dindin', 'lista'],
+  ['falta arroz e feijão', 'mercado', 'lista'],
+  ['tá faltando papel higiênico', 'dindin', 'lista'],
+  ['comprar ovos', 'dindin', 'lista'],
+  ['precisa comprar sabão em pó', 'dindin', 'lista'],
+  ['põe 3 leites na lista', 'dindin', 'lista'],
+  ['coloca banana na lista de compras', 'dindin', 'lista'],
+  ['adiciona azeite na lista, por favor', 'mercado', 'lista'],
+  ['pode pôr café na lista?', 'dindin', 'lista'],
+  ['precisamos de 1,5 kg de carne moída', 'dindin', 'lista'],
+  ['estamos sem café', 'dindin', 'lista'],
+  ['comprar 12 ovos', 'dindin', 'lista'],
+  ['comprar leite 2', 'dindin', 'lista'],
+  ['detergente', 'mercado', 'lista'],
+  ['12 ovos', 'mercado', 'lista'],
+  ['500g de presunto', 'mercado', 'lista'],
+  ['sabonete, 2 shampoos e pasta de dente', 'mercado', 'lista'],
+  // Pergunta
+  ['Dá para gastar 200?', 'dindin', 'pergunta'],
+  ['posso gastar 200 hoje', 'dindin', 'pergunta'],
+  ['quanto estava o café?', 'mercado', 'pergunta'],
+  ['quanto a gente se deve', 'dindin', 'pergunta'],
+  ['acabou o café?', 'mercado', 'pergunta'],
+  ['o que falta na lista?', 'mercado', 'pergunta'],
+  ['quem pagou o mercado?', 'dindin', 'pergunta'],
+  // Não dá para saber
+  ['detergente', 'dindin', 'duvida'],
+  ['2 detergentes', 'dindin', 'duvida'],
+  ['bom dia', 'dindin', 'duvida'],
+  ['acabou de chegar', 'mercado', 'duvida'],
+  ['não precisa comprar café', 'dindin', 'duvida'],
+  ['estou chegando no mercado', 'mercado', 'duvida'],
+]
+
+describe('rotear', () => {
+  it.each(FRASES)('%s (%s) → %s', (texto, agente, destino) => {
+    expect(rotear(texto, agente, categorias)).toBe(destino)
+  })
+})
+
+it('a aba sai do endereço; o que não existe é a conversa', () => {
+  expect(agenteDaBusca('?agente=mercado')).toBe('mercado')
+  expect(agenteDaBusca('?agente=precos')).toBe('dindin')
+  expect(agenteDaBusca('')).toBe('dindin')
+})
