@@ -6,6 +6,9 @@ import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
 import { getUser } from '@/lib/supabase/get-user'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { carregarContexto } from '@/lib/captura/processar'
+import { porRegra, type Interpretacao } from '@/lib/captura/regra'
+import { dataValidaOuHoje } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { todayBRTStr } from '@/lib/date'
 
@@ -94,7 +97,7 @@ export async function criarGasto(input: NovoGastoInput): Promise<ActionResult> {
     return { error: 'Erro ao salvar gasto. Tente novamente.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   return { data: { id: data.id } }
 }
 
@@ -149,7 +152,7 @@ export async function atualizarGasto(id: string, input: NovoGastoInput): Promise
     return { error: 'Erro ao salvar alterações. Tente novamente.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   return { data: { id: data.id } }
 }
 
@@ -165,7 +168,7 @@ export async function cancelarGasto(id: string): Promise<ActionResult> {
     return { error: 'Erro ao excluir gasto.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   return { data: { id } }
 }
 
@@ -199,8 +202,68 @@ export async function criarCaptura(texto: string): Promise<ActionResult> {
     return { error: 'Erro ao guardar. Tente novamente.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   return { data: { id: data.id } }
+}
+
+const GuardarCapturaSchema = z.object({
+  id: z.string().uuid(),
+  texto: TextoCapturaSchema,
+  data: z.string(),
+})
+
+export type CapturaGuardada = {
+  status: 'pendente' | 'confirmada' | 'descartada'
+  sugestao: Interpretacao
+}
+
+/**
+ * Sobe um texto da fila do aparelho. O `id` nasce no aparelho: reenviar o mesmo
+ * item não duplica nem mexe no que já está gravado. A leitura por regras é
+ * refeita aqui, então nada além de id, texto e dia vem do cliente.
+ */
+export async function guardarCaptura(
+  input: z.infer<typeof GuardarCapturaSchema>,
+): Promise<{ data: CapturaGuardada; error?: never } | { error: string; data?: never }> {
+  const parsed = GuardarCapturaSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
+  const { id, texto, data } = parsed.data
+
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const supabase = createClient()
+  // Dia em que a pessoa escreveu (pode ter subido depois, sem internet)
+  const hoje = dataValidaOuHoje(data, todayBRTStr())
+  const ctx = await carregarContexto(supabase, { casal_id: casal.casalId, criado_por: user.id, texto_original: texto }, hoje)
+  if (!ctx) return { error: 'Erro ao guardar. Tente novamente.' }
+
+  const { error } = await supabase
+    .from('capturas')
+    .upsert({
+      id,
+      casal_id: casal.casalId,
+      criado_por: user.id,
+      canal: 'app',
+      texto_original: texto,
+      ...porRegra(ctx),
+    }, { onConflict: 'id', ignoreDuplicates: true })
+
+  const { data: linha } = error ? { data: null } : await supabase
+    .from('capturas')
+    .select('status, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
+    .eq('id', id)
+    .eq('criado_por', user.id)
+    .maybeSingle()
+
+  if (!linha) {
+    console.error('[guardarCaptura]', error?.message ?? 'linha não encontrada')
+    return { error: 'Erro ao guardar. Tente novamente.' }
+  }
+
+  revalidatePath('/painel')
+  const { status, ...sugestao } = linha
+  return { data: { status, sugestao } }
 }
 
 export async function confirmarCaptura(id: string, input: NovoGastoInput): Promise<ActionResult> {
@@ -234,14 +297,14 @@ export async function confirmarCaptura(id: string, input: NovoGastoInput): Promi
 
   if (error) {
     if (error.message.includes('captura_indisponivel')) {
-      revalidatePath('/')
+      revalidatePath('/painel')
       return { error: 'Esta anotação já foi resolvida.' }
     }
     console.error('[confirmarCaptura]', error.message)
     return { error: 'Erro ao confirmar gasto. Tente novamente.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   revalidatePath('/gastos')
   return { data: { id: data as string } }
 }
@@ -260,7 +323,7 @@ export async function descartarCaptura(id: string): Promise<ActionResult> {
     return { error: 'Erro ao descartar. Tente novamente.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   if (!data || data.length === 0) return { error: 'Esta anotação já foi resolvida.' }
   return { data: { id } }
 }
@@ -565,7 +628,7 @@ export async function registrarAcerto(input: {
     return { error: 'Erro ao registrar acerto.' }
   }
 
-  revalidatePath('/')
+  revalidatePath('/painel')
   revalidatePath('/acerto')
   return { data: { id: inserted.id } }
 }
@@ -597,7 +660,7 @@ export async function rebalancearRecorrentes(
   }
 
   revalidatePath('/recorrentes')
-  revalidatePath('/')
+  revalidatePath('/painel')
   return {}
 }
 
@@ -633,7 +696,7 @@ const CategoriaCasalSchema = z.object({
 /** Revalida todas as telas que listam categorias. */
 function revalidarCategorias() {
   revalidatePath('/config/categorias')
-  revalidatePath('/')
+  revalidatePath('/painel')
   revalidatePath('/metas')
   revalidatePath('/gastos')
   revalidatePath('/recorrentes')

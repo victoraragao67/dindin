@@ -114,7 +114,7 @@ export default async function RecorrentesPage() {
           style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
         >
           <Link
-            href="/"
+            href="/painel"
             className="p-1 -ml-1 transition-colors"
             style={{ color: 'var(--muted)' }}
             aria-label="Voltar"

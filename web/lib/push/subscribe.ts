@@ -75,11 +75,11 @@ export async function subscribeToPush(): Promise<SubscribeResult> {
  * Registra um SW mínimo e dedicado ao push (/push-sw.js) em escopo próprio
  * e aguarda sua ativação via statechange.
  *
- * Por que não usa o SW do next-pwa:
- *   O SW gerado pelo next-pwa carrega workbox + roteamento e pode levar
- *   vários segundos para ativar (especialmente na primeira abertura do PWA
- *   ou após atualização). O /push-sw.js é trivial: install + activate
- *   completam em < 100ms em qualquer conexão.
+ * Por que não usa o /sw.js:
+ *   ele só fica ativo depois de guardar a casca inteira, o que pode levar
+ *   segundos na primeira abertura. O /push-sw.js é trivial: install +
+ *   activate completam em < 100ms em qualquer conexão. Só ele trata push,
+ *   então cada aviso aparece uma vez.
  */
 async function getActiveRegistration(): Promise<ServiceWorkerRegistration> {
   // Escopo separado do SW principal (/sw.js) para evitar conflito
@@ -97,7 +97,7 @@ async function getActiveRegistration(): Promise<ServiceWorkerRegistration> {
   }
 
   // Aguarda ativação pelo evento statechange — muito mais confiável que
-  // navigator.serviceWorker.ready, que pode bloquear no SW do next-pwa
+  // navigator.serviceWorker.ready, que espera o /sw.js
   const sw = reg.installing ?? reg.waiting
   if (!sw) throw new Error('sw-timeout')
 

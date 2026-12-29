@@ -91,7 +91,7 @@ export function Onboarding({ apelido }: { apelido: string }) {
   function finish() {
     localStorage.setItem('onboarding_concluido', 'true')
     setVisible(false)
-    router.replace('/')
+    router.replace('/painel')
   }
 
   // ── UI ─────────────────────────────────────────────────────────

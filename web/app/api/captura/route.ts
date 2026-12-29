@@ -91,7 +91,7 @@ export async function POST(request: Request) {
     processarCaptura(db, captura).catch(() => null),
     db.from('captura_tokens').update({ ultimo_uso: new Date().toISOString() }).eq('id', tokenRow.id),
   ])
-  revalidatePath('/')
+  revalidatePath('/painel')
 
   let mensagem = 'Guardado. Falta o valor: complete no DinDin.'
   if (sugestao?.valor_centavos) {

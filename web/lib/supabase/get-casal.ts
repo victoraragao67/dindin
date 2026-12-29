@@ -75,3 +75,11 @@ export const getCasal = cache(async (): Promise<CasalContext> => {
       : null,
   }
 })
+
+/** Para onde vai quem ainda não pode usar o app; null se o casal está ativo. */
+export function destinoDoCasal(casal: Pick<CasalContext, 'casalId' | 'status'>): string | null {
+  if (!casal.casalId) return '/onboarding'
+  if (casal.status === 'pending') return '/onboarding/aguardando'
+  if (casal.status === 'blocked') return '/bloqueado'
+  return null
+}

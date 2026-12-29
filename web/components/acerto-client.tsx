@@ -264,7 +264,7 @@ export function AcertoClient({ defaultDe, defaultPara, defaultValorCentavos, ape
     }
 
     setToast(`✅ Acerto de ${formatCurrency(valorCentavos)} registrado`)
-    setTimeout(() => router.replace('/'), 1500)
+    setTimeout(() => router.replace('/painel'), 1500)
   }
 
   return (

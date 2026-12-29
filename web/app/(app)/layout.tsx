@@ -1,7 +1,8 @@
 import { Suspense } from 'react'
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getUser } from '@/lib/supabase/get-user'
-import { getCasal } from '@/lib/supabase/get-casal'
+import { destinoDoCasal, getCasal } from '@/lib/supabase/get-casal'
 import { createClient } from '@/lib/supabase/server'
 import { ThemeProvider } from '@/components/theme-provider'
 import { MenuSheet } from '@/components/menu-sheet'
@@ -29,15 +30,8 @@ async function AppShell({ children }: { children: React.ReactNode }) {
 
   // Verifica casal — usuário sem casal vai para onboarding
   const casal = await getCasal()
-  if (!casal.casalId) {
-    redirect('/onboarding')
-  }
-  if (casal.status === 'pending') {
-    redirect('/onboarding/aguardando')
-  }
-  if (casal.status === 'blocked') {
-    redirect('/bloqueado')
-  }
+  const destino = destinoDoCasal(casal)
+  if (destino) redirect(destino)
 
   // Tema do usuário + nome do casal (p/ o menu), em paralelo
   const supabase = createClient()
@@ -45,7 +39,7 @@ async function AppShell({ children }: { children: React.ReactNode }) {
     user.email
       ? supabase.from('users').select('tema').eq('email', user.email).maybeSingle()
       : null,
-    supabase.from('casais').select('nome').eq('id', casal.casalId).maybeSingle(),
+    supabase.from('casais').select('nome').eq('id', casal.casalId!).maybeSingle(),
   ])
   const tema: Tema = temaRes?.data?.tema === 'dark' ? 'dark' : 'light'
   const nomeCasal = (casalRes.data?.nome as string | null) ?? null
@@ -75,7 +69,9 @@ async function AppShell({ children }: { children: React.ReactNode }) {
             borderBottom: '1px solid var(--border)',
           }}
         >
-          <span style={{
+          {/* A conversa é a abertura do app; daqui se volta para ela */}
+          <Link href="/" aria-label="Nosso DinDin: voltar para a conversa" style={{
+            textDecoration: 'none',
             fontFamily: 'var(--font-fraunces), Georgia, serif',
             fontSize: 20,
             fontWeight: 700,
@@ -83,7 +79,7 @@ async function AppShell({ children }: { children: React.ReactNode }) {
             letterSpacing: -1,
           }}>
             Nosso <span style={{ color: '#7A9E7E' }}>DinDin</span>
-          </span>
+          </Link>
           <MenuSheet nomeCasal={nomeCasal} apelidos={casal.apelidos} />
         </div>
 

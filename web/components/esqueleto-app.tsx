@@ -21,7 +21,7 @@ export function EsqueletoApp({ comTopo = false }: { comTopo?: boolean }) {
         className="flex-1 overflow-hidden px-4 pt-5 space-y-4"
         style={{ paddingBottom: 'calc(5.5rem + env(safe-area-inset-bottom))' }}
       >
-        {pathname === '/' ? (
+        {pathname === '/painel' ? (
           <>
             <HomeBalanceCardSkeleton />
             <HomeCategoryBarsSkeleton />

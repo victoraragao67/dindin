@@ -40,14 +40,14 @@ export function BottomNav() {
 
   // Pré-carrega todos os bundles de rota ao montar — elimina lentidão no 1º clique
   useEffect(() => {
-    router.prefetch('/')
+    router.prefetch('/painel')
     router.prefetch('/gastos')
     router.prefetch('/resumo')
     router.prefetch('/metas')
   }, [router])
 
   const tabs = [
-    { href: '/',       label: 'Home',   Icon: HomeIcon   },
+    { href: '/painel', label: 'Home',   Icon: HomeIcon   },
     { href: '/gastos', label: 'Gastos', Icon: GastosIcon },
     { href: '/resumo', label: 'Resumo', Icon: ResumoIcon },
     { href: '/metas',  label: 'Metas',  Icon: MetasIcon  },
@@ -64,9 +64,7 @@ export function BottomNav() {
     >
       <div className="flex h-[56px]">
         {tabs.map(tab => {
-          const isActive = tab.href === '/'
-            ? pathname === '/'
-            : pathname.startsWith(tab.href)
+          const isActive = pathname.startsWith(tab.href)
           return (
             <Link
               key={tab.href}

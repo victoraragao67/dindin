@@ -34,6 +34,19 @@ html {
   --border: #334155;
 }
 
+/* ── Conversa (tela inicial) — contraste mínimo de 4,5:1 ──── */
+.casca {
+  --muted: #5E554D;
+  --acao:  #46694B;
+  --ok:    #3B5A40;
+  --erro:  #A8432C;
+}
+[data-theme="dark"] .casca {
+  --muted: #A9B6C8;
+  --ok:    #6ee7b7;
+  --erro:  #fca5a5;
+}
+
 body {
   background-color: var(--bg);
   color: var(--ink);

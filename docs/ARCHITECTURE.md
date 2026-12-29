@@ -29,7 +29,7 @@
 | Hosting | Vercel | Gratuito; PWA serve perfeitamente |
 | Banco | Supabase (Postgres) | Free tier generoso, SQL real, RLS |
 | Auth | Supabase Auth (magic link) | Sem senha, simples pra Gaia |
-| PWA | Web App Manifest + Service Worker (`next-pwa`) | Instala como app na tela inicial; offline-first |
+| PWA | Web App Manifest + Service Worker próprio (`web/public/sw.js`) | Instala como app na tela inicial; offline-first |
 | Notificações | Web Push API + VAPID | Push diário "registrou os gastos de hoje?" |
 | Cron | Supabase Edge Functions com `pg_cron` | Geração mensal de recorrentes + disparo do push diário |
 | Observabilidade | Vercel Analytics + Supabase logs | Built-in, sem custo |
@@ -56,9 +56,18 @@
 **Decisão:** Vercel + Supabase, zero servidor próprio.
 **Motivo:** Custo zero, zero manutenção de infra. Escala suficiente pra 2 usuários por anos.
 
-### ADR-005: PWA com `next-pwa`
-**Decisão:** Usar a biblioteca `next-pwa` para gerar manifest e service worker.
-**Motivo:** Cobre 95% dos casos com configuração mínima; integra bem com Next 14 App Router; permite offline básico (cache de shell e dados recentes) sem complexidade.
+### ADR-005: PWA com service worker próprio (revisto em 29/12/2026)
+**Decisão:** `next-pwa` saiu. O manifest é do Next (`app/manifest.ts`) e o service worker é escrito à mão em `web/public/sw.js`.
+**Motivo:** a abertura esperava servidor e banco. Agora `/` é uma página **estática**, igual para todos e sem dado pessoal: o aparelho guarda essa casca, abre dela e a atualiza por trás. Após um deploy, a primeira abertura ainda mostra a versão anterior e a seguinte já mostra a nova.
+
+- **O que é guardado:** só `/` e os arquivos de `/_next/static` que ela usa. Nunca Supabase nem `/api`.
+- **Dados do casal** (apelidos, categorias, tema, saldo) e a **fila de gastos** ficam no IndexedDB, chaveados por usuário, e somem ao sair da conta (`web/lib/fila-local.ts`, `web/lib/sair.ts`).
+- **Fila:** o `id` da captura nasce no aparelho; reenviar não duplica. Sobe ao abrir, focar ou voltar a conexão. O iPhone não sincroniza com o app fechado.
+- **Sessão:** `/` não passa pelo Supabase no middleware. `GET /api/casca` traz os dados e regrava o cookie da sessão pelo servidor.
+- **Push:** só o `push-sw.js`, em escopo próprio.
+- **Peso:** até 120 kB de JS na abertura. Formulário, `recharts` e `supabase-js` só sob demanda.
+- **Voltar atrás:** publicar `web/public/sw-desligar.js` como `/sw.js`. Reverter só o deploy não basta: o aparelho continuaria abrindo a casca guardada.
+- **Medição:** a mediana diária do tempo até o campo aceitar texto vai para o log como `[abertura]`, com `LENTO` acima de 1,5 s.
 
 ### ADR-006: Push diário como mecanismo principal de lembrete
 **Decisão:** Web Push API às 22h BRT pergunta "Registrou os gastos de hoje?".
@@ -73,9 +82,10 @@
 ## Fluxos principais
 
 ### Capturar gasto (entrada padrão)
-1. FAB → um campo de texto ("80 no mercado, eu paguei") → "Guardar". Ou por voz, pelo Atalho do iPhone.
-2. Grava em `capturas` e fecha; a interpretação preenche a sugestão em segundo plano.
-3. Card "N gastos para confirmar" na Home, visível aos dois: **Confirmar** (50/50) em 1 toque ou **Completar** no formulário.
+1. O app abre na conversa (`/`): um campo de texto ("80 no mercado, eu paguei"). Ou por voz, pelo Atalho do iPhone.
+2. O texto vai para a fila do aparelho e o cartão aparece na hora, lido por regras. Funciona sem internet.
+3. A fila sobe para `capturas` em segundo plano; a IA completa só o que as regras não leram.
+4. **Certo** registra 50/50; **Completar** abre o formulário. As pendências do parceiro e do Atalho ficam no Painel (`/painel`), a antiga Home.
 
 ### Registrar gasto (formulário completo, via "Preencher completo")
 1. Usuária toca no ícone do DinDin na tela inicial → PWA abre

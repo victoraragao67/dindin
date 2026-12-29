@@ -1,19 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
-import { createClient } from '@/lib/supabase/client'
+import { sair } from '@/lib/sair'
 
 export function LogoutButton() {
-  const router = useRouter()
   const [confirmando, setConfirmando] = useState(false)
   const [loading, setLoading] = useState(false)
 
   async function handleLogout() {
     setLoading(true)
-    const supabase = createClient()
-    await supabase.auth.signOut()
-    router.push('/login')
+    if (!(await sair())) setLoading(false)
   }
 
   if (confirmando) {

@@ -48,7 +48,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pt-BR" className={`${fraunces.variable} ${dmSans.variable}`}>
+    <html lang="pt-BR" suppressHydrationWarning className={`${fraunces.variable} ${dmSans.variable}`}>
       <body>{children}</body>
     </html>
   )
