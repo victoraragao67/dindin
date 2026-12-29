@@ -29,6 +29,8 @@ export const NA_LISTA = /\b(?:n|pr|par)?a\s+(?:nossa\s+)?lista(?:\s+d[eo]\s+(?:c
 export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|adiciona|adicionar|inclui|incluir|anota|anotar)\b/
 
 const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
+/** Pedido sem cara de pergunta: "meus últimos gastos", "saldo", "me mostra os gastos de novembro" */
+const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo)\b/
 
 const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
 
@@ -55,7 +57,9 @@ function temValor(t: string, agente: AgenteId, categorias: CategoriaCaptura[]): 
 export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCaptura[]): Destino {
   const t = normalizar(texto).trim()
   // "Pode pôr café na lista?" é pedido, não pergunta
-  const pergunta = PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t))
+  const pergunta = (PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t)))
+    // "últimos 10 gastos" conta gastos; "saldo do mercado 80" é um gasto
+    || (CONSULTA.test(t) && !temValor(t.replace(/\d+(?=\s+ultim)|(ultim[oa]s\s+)\d+/g, '$1'), agente, categorias))
   if (!pergunta && !JA_GASTOU.test(t) && (REPETE.test(t) || (agente === 'contas' && TODO_MES.test(t)))) return 'conta'
   if (!pergunta && temValor(t, agente, categorias)) return 'registro'
   if (pergunta) return 'pergunta'

@@ -20,14 +20,17 @@ type Props = {
   comBalao: boolean
   onGasto: () => void
   onLista: () => void
+  onPergunta: () => void
   onDispensar: () => void
   onDesfazer: () => void
   onVerLista?: () => void
+  /** Resposta de uma pergunta */
+  children?: React.ReactNode
 }
 
 const juntos = (nomes: string[]) => new Intl.ListFormat('pt-BR').format(nomes)
 
-export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onDispensar, onDesfazer, onVerLista }: Props) {
+export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergunta, onDispensar, onDesfazer, onVerLista, children }: Props) {
   const { novos = [], repetidos = [] } = fala
   return (
     <div className="flex shrink-0 flex-col gap-3">
@@ -37,13 +40,13 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onDispe
           style={{ background: 'var(--acao)' }}
         >{fala.texto}</p>
       )}
-      {fala.tipo === 'pergunta' && <p role="status" className="text-base">Ainda não sei responder isso. Posso anotar um gasto ou um item da lista.</p>}
       {fala.tipo === 'duvida' && (
         <div className="space-y-2.5">
           <p role="status" className="text-base">{comBalao ? 'É um gasto ou um item da lista?' : `“${fala.texto}” é um gasto ou um item da lista?`}</p>
           <div className="flex flex-wrap gap-2">
             <Botao onClick={onGasto}>Anotar gasto</Botao>
             <Botao onClick={onLista}>Pôr na lista</Botao>
+            <Botao onClick={onPergunta}>É uma pergunta</Botao>
           </div>
         </div>
       )}
@@ -75,6 +78,7 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onDispe
           )}
         </section>
       )}
+      {children}
     </div>
   )
 }

@@ -8,7 +8,8 @@ import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/l
 import { adiar, buscarMes, confirmar, lerRegistros, mudarModo, ouvirRegistros, pedir, separar, type Quem } from '@/lib/contas/estado'
 import { contaDoTexto, DIA_MAX, interpretarResposta } from '@/lib/contas/resposta'
 import { paraCampo } from '@/lib/notinha'
-import { CampoValor, CARTAO, Claro, ContasPendentes, CORES, Erro, Escuro, ID_PENDENTES, Texto, valorValido } from './cartao-conta'
+import { ContasPendentes, ID_PENDENTES } from './cartao-conta'
+import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, Texto, valorValido } from './pecas'
 
 /* Tudo das contas, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
 

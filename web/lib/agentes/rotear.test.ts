@@ -61,6 +61,13 @@ const FRASES: [string, AgenteId, Destino][] = [
   ['acabou o café?', 'mercado', 'pergunta'],
   ['o que falta na lista?', 'mercado', 'pergunta'],
   ['quem pagou o mercado?', 'dindin', 'pergunta'],
+  ['meus últimos gastos', 'dindin', 'pergunta'],
+  ['últimos 10 gastos', 'mercado', 'pergunta'],
+  ['meus gastos de novembro', 'dindin', 'pergunta'],
+  ['saldo', 'dindin', 'pergunta'],
+  ['me mostra os últimos gastos', 'dindin', 'pergunta'],
+  ['últimas compras 80 no mercado', 'dindin', 'registro'],
+  ['saldo do mercado 80', 'dindin', 'registro'],
   // Não dá para saber
   ['detergente', 'dindin', 'duvida'],
   ['2 detergentes', 'dindin', 'duvida'],

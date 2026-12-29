@@ -14,8 +14,6 @@ type Props = {
   onErro: (motivo: string) => void
 }
 
-export const podeGravar = () => typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
-
 /** Grava até 2 minutos. O texto só existe depois: aqui não se promete transcrição ao vivo. */
 export function Ouvindo({ onPronto, onCancelar, onErro }: Props) {
   const caixa    = useRef<HTMLDialogElement>(null)

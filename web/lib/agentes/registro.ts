@@ -12,7 +12,7 @@ export type Agente = {
 }
 
 export const AGENTES: Agente[] = [
-  { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: '80 no mercado' },
+  { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: 'Pergunte ou registre' },
   { id: 'contas',  nome: 'Contas',  cor: '#1F5F5B', dica: 'Veio 92,50' },
   { id: 'mercado', nome: 'Mercado', cor: '#A04632', dica: 'Acabou o detergente' },
 ]
@@ -31,6 +31,11 @@ export type ModuloMercado = Awaited<ReturnType<typeof carregarMercado>>
 export const carregarContas = () => import(/* webpackChunkName: "contas" */ '@/components/assistente/contas')
 
 export type ModuloContas = Awaited<ReturnType<typeof carregarContas>>
+
+/** Respostas às perguntas: carrega na primeira pergunta */
+export const carregarPerguntas = () => import(/* webpackChunkName: "perguntas" */ '@/components/assistente/perguntas')
+
+export type ModuloPerguntas = Awaited<ReturnType<typeof carregarPerguntas>>
 
 /** "?agente=mercado" → mercado; qualquer outra coisa é a conversa */
 export const agenteDaBusca = (busca: string): AgenteId =>

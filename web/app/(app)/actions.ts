@@ -15,6 +15,7 @@ import { IGUAIS_PARA_OFERECER, iguaisSeguidas } from '@/lib/contas/agrupar'
 import type { RespostaConfirmar } from '@/lib/contas/estado'
 import { todayBRTStr } from '@/lib/date'
 import type { LinhaLista } from '@/lib/mercado/lista'
+import { buscarSaldo } from '@/lib/perguntas/buscar'
 import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type Correcao } from '@/lib/notinha'
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -181,6 +182,35 @@ export async function cancelarGasto(id: string): Promise<ActionResult> {
   }
 
   revalidatePath('/painel')
+  return { data: { id } }
+}
+
+const MudarCanceladoSchema = z.object({
+  id: z.string().uuid(),
+  escopo: z.enum(['casal', 'pessoal']),
+  cancelado: z.boolean(),
+})
+
+/** Cancela, ou traz de volta, um gasto de "últimos gastos". A RLS diz quem pode. */
+export async function mudarCancelado(input: z.infer<typeof MudarCanceladoSchema>): Promise<ActionResult> {
+  const parsed = MudarCanceladoSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Pedido inválido.' }
+  const { id, escopo, cancelado } = parsed.data
+
+  const { data, error } = await createClient()
+    .from(escopo === 'pessoal' ? 'gastos_pessoais' : 'expenses')
+    .update({ cancelado }).eq('id', id).select('id')
+  if (error || !data?.length) {
+    if (error) console.error('[mudarCancelado]', error.code)
+    // Conta fixa que já foi registrada de novo no mês
+    if (error?.code === '23505') return { error: 'Esta conta já foi registrada de novo.' }
+    return { error: cancelado ? 'Não consegui cancelar. Tente de novo.' : 'Não consegui desfazer. Tente de novo.' }
+  }
+
+  if (escopo === 'casal') {
+    revalidatePath('/painel')
+    revalidatePath('/gastos')
+  }
   return { data: { id } }
 }
 
@@ -749,6 +779,9 @@ export async function registrarAcerto(input: {
 
   if (valor_centavos <= 0) return { error: 'Valor deve ser maior que zero.' }
 
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
   const [deId, paraId] = await Promise.all([
     resolverPagadorId(de_apelido),
     resolverPagadorId(para_apelido),
@@ -760,7 +793,7 @@ export async function registrarAcerto(input: {
   const supabase = createClient()
   const { data: inserted, error } = await supabase
     .from('transfers')
-    .insert({ de_id: deId, para_id: paraId, valor_centavos, data, nota: nota || null })
+    .insert({ de_id: deId, para_id: paraId, valor_centavos, data, nota: nota || null, casal_id: casal.casalId })
     .select('id')
     .single()
 
@@ -772,6 +805,30 @@ export async function registrarAcerto(input: {
   revalidatePath('/painel')
   revalidatePath('/acerto')
   return { data: { id: inserted.id } }
+}
+
+const AcertarSaldoSchema = z.object({
+  valor_centavos: z.number().int().positive('Confira o valor.').max(5_000_000, 'Valor muito alto (máximo R$ 50.000)'),
+  /** A dívida que estava na tela quando a pessoa confirmou */
+  visto: z.object({ valor: z.number().int().positive(), devedorId: z.string().uuid() }),
+})
+
+/**
+ * "Já fiz o PIX": registra só se a dívida ainda é a que a pessoa viu. Assim,
+ * um pedido repetido ou o outro ter registrado antes não gera dois acertos.
+ */
+export async function acertarSaldo(input: z.infer<typeof AcertarSaldoSchema>): Promise<ActionResult> {
+  const parsed = AcertarSaldoSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0].message }
+  const { valor_centavos, visto } = parsed.data
+
+  const { divida } = await buscarSaldo(createClient())
+  if (divida?.valor !== visto.valor || divida.devedorId !== visto.devedorId) {
+    return { error: 'O saldo mudou. Confira de novo antes de registrar.' }
+  }
+  return registrarAcerto({
+    de_apelido: divida.devedorApelido, para_apelido: divida.credorApelido, valor_centavos, data: todayBRTStr(), nota: null,
+  })
 }
 
 // ── Rebalancear recorrentes ───────────────────────────────────
