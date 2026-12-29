@@ -73,7 +73,7 @@ export default async function AcertoPage() {
         style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
       >
         <Link
-          href="/"
+          href="/painel"
           className="p-1 -ml-1 transition-opacity active:opacity-70"
           style={{ color: 'var(--muted)' }}
           aria-label="Voltar"

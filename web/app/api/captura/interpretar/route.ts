@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
-import { processarCaptura } from '@/lib/captura/processar'
+import { processarCaptura, refinarCaptura } from '@/lib/captura/processar'
 
 /**
  * POST /api/captura/interpretar — segunda metade da captura no app.
@@ -24,16 +24,19 @@ export async function POST(request: Request) {
   const supabase = createClient()
   const { data: captura } = await supabase
     .from('capturas')
-    .select('id, casal_id, criado_por, texto_original')
+    .select('id, casal_id, criado_por, texto_original, valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por')
     .eq('id', corpo.data.id)
     .eq('criado_por', user.id)
     .eq('status', 'pendente')
-    .eq('interpretado_por', 'nenhum')
+    .neq('interpretado_por', 'llm')
     .maybeSingle()
 
   if (!captura) return Response.json({ ok: false }, { status: 404 })
 
-  const sugestao = await processarCaptura(supabase, captura)
-  revalidatePath('/')
-  return Response.json({ ok: sugestao !== null })
+  // Sem pagador = veio do campo do Painel, que ainda não passou pelas regras
+  const sugestao = captura.pagador_id === null
+    ? await processarCaptura(supabase, captura)
+    : await refinarCaptura(supabase, captura)
+  revalidatePath('/painel')
+  return Response.json({ ok: sugestao !== null, sugestao })
 }

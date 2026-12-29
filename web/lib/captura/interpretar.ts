@@ -1,36 +1,9 @@
 import { z } from 'zod'
 import { gerarJson } from '../llm/gemini'
-import {
-  categoriaPorRegra,
-  dataPorRegra,
-  dataValidaOuHoje,
-  numerosDoTexto,
-  parceiroPagou,
-  valorPorRegra,
-  type CategoriaCaptura,
-} from './texto'
+import { porRegra, type ContextoCaptura, type Interpretacao } from './regra'
+import { dataValidaOuHoje, numerosDoTexto } from './texto'
 
-export type Pessoa = { id: string; apelido: string }
-
-export type ContextoCaptura = {
-  texto: string
-  /** Data BRT de hoje, YYYY-MM-DD */
-  hoje: string
-  /** Categorias ativas do casal */
-  categorias: CategoriaCaptura[]
-  /** Quem fala */
-  eu: Pessoa
-  parceiro: Pessoa | null
-}
-
-export type Interpretacao = {
-  valor_centavos: number | null
-  categoria_id: number | null
-  pagador_id: string | null
-  data_compra: string
-  descricao: string | null
-  interpretado_por: 'llm' | 'regra' | 'nenhum'
-}
+export type { ContextoCaptura, Interpretacao, Pessoa } from './regra'
 
 const RespostaLLM = z.object({
   valor_reais:  z.number().nullable(),
@@ -59,7 +32,8 @@ Regras:
 - descricao: o que foi comprado, em até 5 palavras, sem valor nem data.`
 }
 
-async function porLLM(ctx: ContextoCaptura): Promise<Interpretacao | null> {
+/** Lança se a IA falhar; null se a resposta não servir. */
+export async function porLLM(ctx: ContextoCaptura): Promise<Interpretacao | null> {
   const bruto = await gerarJson(montarInstrucao(ctx), JSON.stringify({ texto: ctx.texto }))
   const parsed = RespostaLLM.safeParse(bruto)
   if (!parsed.success) return null
@@ -76,20 +50,6 @@ async function porLLM(ctx: ContextoCaptura): Promise<Interpretacao | null> {
     data_compra:      dataValidaOuHoje(r.data_compra, ctx.hoje),
     descricao:        r.descricao?.trim().slice(0, 200) || null,
     interpretado_por: 'llm',
-  }
-}
-
-export function porRegra(ctx: ContextoCaptura): Interpretacao {
-  const valor     = valorPorRegra(ctx.texto, ctx.categorias)
-  const categoria = categoriaPorRegra(ctx.texto, ctx.categorias, valor)
-  const entendeu  = valor !== null || categoria !== null
-  return {
-    valor_centavos:   valor,
-    categoria_id:     categoria,
-    pagador_id:       ctx.parceiro && parceiroPagou(ctx.texto, ctx.parceiro.apelido) ? ctx.parceiro.id : ctx.eu.id,
-    data_compra:      dataPorRegra(ctx.texto, ctx.hoje),
-    descricao:        entendeu ? ctx.texto.trim().slice(0, 200) : null,
-    interpretado_por: entendeu ? 'regra' : 'nenhum',
   }
 }
 

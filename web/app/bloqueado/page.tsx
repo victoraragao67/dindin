@@ -1,7 +1,6 @@
-import { createClient } from '@/lib/supabase/server'
-import { redirect }     from 'next/navigation'
+import { LogoutButton } from '@/components/logout-button'
 
-export default async function BloqueadoPage() {
+export default function BloqueadoPage() {
   return (
     <div style={{
       minHeight: '100dvh',
@@ -36,33 +35,5 @@ export default async function BloqueadoPage() {
 
       <LogoutButton />
     </div>
-  )
-}
-
-function LogoutButton() {
-  async function logout() {
-    'use server'
-    const supabase = createClient()
-    await supabase.auth.signOut()
-    redirect('/login')
-  }
-
-  return (
-    <form action={logout}>
-      <button
-        type="submit"
-        style={{
-          padding: '0.75rem 2rem',
-          borderRadius: '0.75rem',
-          border: '1px solid var(--border, #e5e7eb)',
-          background: 'transparent',
-          color: 'var(--muted, #666)',
-          fontSize: '0.875rem',
-          cursor: 'pointer',
-        }}
-      >
-        Sair da conta
-      </button>
-    </form>
   )
 }

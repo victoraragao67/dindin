@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { formatCurrency } from '@/lib/money'
+import { calcularSaldo } from '@/lib/saldo'
 import { HomeBalanceCard, HomeBalanceCardSkeleton } from '@/components/home-balance-card'
 import { HomeAcertoBanner } from '@/components/home-acerto-banner'
 import { HomeInsightCard, HomeInsightCardSkeleton } from '@/components/home-insight-card'
@@ -139,59 +140,8 @@ async function BalanceSection({ userId, pendentes }: { userId: string | null; pe
     : 0
   const nomePagaMaisMensal = sortedByCustoRec[0]?.apelido ?? ''
 
-  // ── Compute dívida líquida real (isonomia de dados) ──────────
-  const credorRecorrente  = imbalance.find(r => r.saldo_liquido_centavos > 0)
-  const imbalanceCentavos = credorRecorrente ? Math.max(credorRecorrente.saldo_liquido_centavos, 0) : 0
-  const nomeCredorRec     = credorRecorrente?.apelido ?? ''
-  const nomeDevedorRec    = imbalance.find(r => r.apelido !== nomeCredorRec)?.apelido ?? ''
-
-  const dividaVariavel   = saldo?.valor_centavos ?? 0
-  const nomeCredorVar    = saldo ? (userList.find(u => u.id === saldo.credor_id)?.apelido ?? '') : ''
-  const nomeDevedorVar   = saldo ? (userList.find(u => u.id === saldo.devedor_id)?.apelido ?? '') : ''
-  const hasImbalance     = imbalanceCentavos >= 5000  // R$ 50 threshold
-
-  let dividaLiquidaValor   = 0
-  let devedorLiquidoApelido = ''
-  let credorLiquidoApelido  = ''
-
-  if (!hasImbalance) {
-    dividaLiquidaValor    = dividaVariavel
-    devedorLiquidoApelido = nomeDevedorVar
-    credorLiquidoApelido  = nomeCredorVar
-  } else if (!saldo) {
-    // Só imbalance de recorrentes, sem dívida variável
-    dividaLiquidaValor    = imbalanceCentavos
-    devedorLiquidoApelido = nomeDevedorRec
-    credorLiquidoApelido  = nomeCredorRec
-  } else if (nomeCredorVar === nomeCredorRec) {
-    // Mesmo credor: somam
-    dividaLiquidaValor    = dividaVariavel + imbalanceCentavos
-    devedorLiquidoApelido = nomeDevedorVar
-    credorLiquidoApelido  = nomeCredorVar
-  } else {
-    // Sentidos opostos: subtrai
-    const net = dividaVariavel - imbalanceCentavos
-    if (net >= 0) {
-      dividaLiquidaValor    = net
-      devedorLiquidoApelido = nomeDevedorVar
-      credorLiquidoApelido  = nomeCredorVar
-    } else {
-      dividaLiquidaValor    = Math.abs(net)
-      devedorLiquidoApelido = nomeCredorVar   // inverteu
-      credorLiquidoApelido  = nomeDevedorVar
-    }
-  }
-
-  const devedorLiquidoId = userList.find(u => u.apelido === devedorLiquidoApelido)?.id ?? ''
-  const credorLiquidoId  = userList.find(u => u.apelido === credorLiquidoApelido)?.id ?? ''
-
-  const dividaLiquida = {
-    valor:          dividaLiquidaValor,
-    devedorId:      devedorLiquidoId,
-    credorId:       credorLiquidoId,
-    devedorApelido: devedorLiquidoApelido,
-    credorApelido:  credorLiquidoApelido,
-  }
+  // Mesma conta da conversa (lib/saldo.ts)
+  const { divida: dividaLiquida, imbalanceCentavos, nomeCredorRec } = calcularSaldo(saldo, userList, imbalance)
 
   return (
     <>
@@ -201,13 +151,13 @@ async function BalanceSection({ userId, pendentes }: { userId: string | null; pe
         users={userList}
         detalhe={detalhe}
         imbalance={imbalance}
-        dividaLiquida={dividaLiquidaValor > 0 ? dividaLiquida : null}
+        dividaLiquida={dividaLiquida}
         pendentes={pendentes}
       />
       <HomeAcertoBanner
-        dividaLiquidaValor={dividaLiquidaValor}
-        dividaLiquidaDevedor={devedorLiquidoApelido}
-        dividaLiquidaCredor={credorLiquidoApelido}
+        dividaLiquidaValor={dividaLiquida?.valor ?? 0}
+        dividaLiquidaDevedor={dividaLiquida?.devedorApelido ?? ''}
+        dividaLiquidaCredor={dividaLiquida?.credorApelido ?? ''}
         imbalanceCentavos={imbalanceCentavos}
         nomePagaMais={nomeCredorRec}
         mensalImbalanceCentavos={mensalImbalanceCentavos}

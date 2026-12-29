@@ -2,9 +2,8 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { Drawer } from 'vaul'
-import { createClient } from '@/lib/supabase/client'
+import { sair } from '@/lib/sair'
 
 /* ── Ações primárias — cards elevados ─────────────────────── */
 const PRIMARY_ACTIONS = [
@@ -42,16 +41,13 @@ export function MenuSheet({
   const [open, setOpen]               = useState(false)
   const [confirmSair, setConfirmSair] = useState(false)
   const [loading, setLoading]         = useState(false)
-  const router = useRouter()
 
   const membros     = apelidos ? apelidos.join(' & ') : null
   const displayName = nomeCasal || membros || 'Nosso DinDin'
 
   async function handleLogout() {
     setLoading(true)
-    const supabase = createClient()
-    await supabase.auth.signOut()
-    router.push('/login')
+    if (!(await sair())) setLoading(false)
   }
 
   function handleClose() {

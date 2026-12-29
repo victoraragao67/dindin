@@ -1,11 +1,8 @@
 /**
  * Service Worker STANDALONE e MÍNIMO para Push Notifications.
  *
- * Registrado em escopo /push-handler/ — independente do SW gerado
- * pelo next-pwa. Não tem precaching, não usa workbox, ativa em < 100ms.
- *
- * Por que existe: o SW do next-pwa tem workbox + precaching de ~40 arquivos,
- * o que em 4G lento pode levar 30s+ para ativar. Este SW não tem nada disso.
+ * Registrado em escopo /push-handler/ — independente do /sw.js, que guarda a
+ * tela inicial. Não guarda nada e ativa em < 100ms, mesmo em 4G lento.
  */
 
 // Ativa imediatamente sem esperar que clientes fechem
