@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
 import { getUser } from '@/lib/supabase/get-user'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { escopoDoTexto, separarGastos, type Escopo } from '@/lib/captura/escopo'
+import { sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { carregarContexto } from '@/lib/captura/processar'
 import { porRegra, type Interpretacao } from '@/lib/captura/regra'
 import { dataValidaOuHoje } from '@/lib/captura/texto'
@@ -182,45 +182,6 @@ export async function cancelarGasto(id: string): Promise<ActionResult> {
 
 const TextoCapturaSchema = z.string().trim().min(1, 'Escreva o que você gastou.').max(500, 'Texto muito longo.')
 
-/**
- * Captura pelo Painel: só grava o texto; a leitura vem depois, em
- * /api/captura/interpretar. De quem é cada gasto se decide aqui, antes do INSERT.
- */
-export async function criarCaptura(
-  texto: string,
-): Promise<{ data: { ids: string[]; pessoais: number }; error?: never } | { error: string; data?: never }> {
-  const parsed = TextoCapturaSchema.safeParse(texto)
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
-
-  const [user, casal] = await Promise.all([getUser(), getCasal()])
-  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
-
-  const supabase = createClient()
-  const { data: categorias } = await supabase
-    .from('categories').select('id, nome, aliases').eq('casal_id', casal.casalId).eq('ativo', true)
-  const gastos = separarGastos(parsed.data, 'casal', categorias ?? [])
-
-  const { data, error } = await supabase
-    .from('capturas')
-    .insert(gastos.map(g => ({
-      casal_id: casal.casalId,
-      criado_por: user.id,
-      canal: 'app',
-      texto_original: g.texto,
-      escopo: g.escopo,
-      data_compra: todayBRTStr(),
-    })))
-    .select('id')
-
-  if (error || !data) {
-    console.error('[criarCaptura]', error?.code)
-    return { error: 'Erro ao guardar. Tente novamente.' }
-  }
-
-  revalidatePath('/painel')
-  return { data: { ids: data.map(c => c.id as string), pessoais: gastos.filter(g => g.escopo === 'pessoal').length } }
-}
-
 const EscopoSchema = z.enum(['casal', 'pessoal'])
 
 const GuardarCapturaSchema = z.object({
@@ -253,7 +214,6 @@ export async function guardarCaptura(
   const parsed = GuardarCapturaSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
   const { id, texto, data } = parsed.data
-  const escopo = parsed.data.escopo ?? escopoDoTexto(texto) ?? 'casal'
 
   const [user, casal] = await Promise.all([getUser(), getCasal()])
   if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
@@ -263,6 +223,7 @@ export async function guardarCaptura(
   const hoje = dataValidaOuHoje(data, todayBRTStr())
   const ctx = await carregarContexto(supabase, { casal_id: casal.casalId, criado_por: user.id, texto_original: texto }, hoje)
   if (!ctx) return { error: 'Erro ao guardar. Tente novamente.' }
+  const escopo = parsed.data.escopo ?? sinalDeEscopo(texto, ctx.parceiro?.apelido)?.escopo ?? 'casal'
 
   const { error } = await supabase
     .from('capturas')

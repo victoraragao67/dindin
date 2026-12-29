@@ -1,14 +1,15 @@
 'use client'
 
-type Props = {
-  onClick: () => void
-}
+import Link from 'next/link'
+import { prepararCampo } from '@/lib/campo'
 
-export function Fab({ onClick }: Props) {
+/** Leva à conversa com o campo pronto para digitar. */
+export function Fab() {
   return (
-    <button
-      onClick={onClick}
-      aria-label="Novo gasto"
+    <Link
+      href="/"
+      onClick={prepararCampo}
+      aria-label="Escrever um gasto"
       style={{
         position: 'fixed',
         bottom: 'calc(72px + env(safe-area-inset-bottom) + 16px)',
@@ -26,9 +27,10 @@ export function Fab({ onClick }: Props) {
         fontSize: '1.875rem',
         fontWeight: 300,
         transition: 'opacity 0.2s',
+        textDecoration: 'none',
       }}
     >
       +
-    </button>
+    </Link>
   )
 }

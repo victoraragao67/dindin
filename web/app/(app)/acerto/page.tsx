@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
 import { AcertoClient } from '@/components/acerto-client'
 import Link from 'next/link'
+import { BottomNav } from '@/components/bottom-nav'
 
 export type RecurringImbalanceRow = {
   user_id:                  string
@@ -67,7 +68,7 @@ export default async function AcertoPage() {
   }
 
   return (
-    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)' }}>
+    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)', paddingBottom: 'calc(56px + env(safe-area-inset-bottom))' }}>
       <header
         className="flex items-center gap-3 px-4 py-4 border-b shrink-0"
         style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
@@ -89,6 +90,8 @@ export default async function AcertoPage() {
         saldo={saldo}
         imbalance={imbalance}
       />
+
+      <BottomNav />
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { getCasal } from '@/lib/supabase/get-casal'
 import { createClient } from '@/lib/supabase/server'
 import { DissolveCasalButton } from './dissolve-button'
 import { NomeCasalForm }      from './nome-casal-form'
+import { BottomNav } from '@/components/bottom-nav'
 
 export const metadata = { title: 'Meu Casal — Nosso DinDin' }
 
@@ -27,7 +28,7 @@ export default async function CasalPage() {
     : '—'
 
   return (
-    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)' }}>
+    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)', paddingBottom: 'calc(56px + env(safe-area-inset-bottom))' }}>
       <header
         className="flex items-center gap-3 px-4 py-4 border-b shrink-0"
         style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
@@ -127,6 +128,8 @@ export default async function CasalPage() {
         </section>
 
       </div>
+
+      <BottomNav />
     </div>
   )
 }

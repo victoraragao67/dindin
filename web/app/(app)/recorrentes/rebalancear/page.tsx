@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { RebalancearWizard } from '@/components/rebalancear-wizard'
 import type { TemplateItem } from '@/components/rebalancear-wizard'
+import { BottomNav } from '@/components/bottom-nav'
 
 type RawTemplate = {
   id: string
@@ -72,7 +73,7 @@ export default async function RebalancearPage() {
   const pagaMenosApelido = apelidoPorId[pagaMenosId] ?? '?'
 
   return (
-    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)' }}>
+    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)', paddingBottom: 'calc(56px + env(safe-area-inset-bottom))' }}>
       <header
         className="flex items-center gap-3 px-4 py-4 border-b shrink-0"
         style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
@@ -101,6 +102,8 @@ export default async function RebalancearPage() {
         imbalanceAtual={imbalanceAtual}
         templates={templatesHeavy}
       />
+
+      <BottomNav />
     </div>
   )
 }

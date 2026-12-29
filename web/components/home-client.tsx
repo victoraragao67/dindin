@@ -2,7 +2,6 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { CapturaSheet } from '@/components/captura-sheet'
 import { NovoGastoModal } from '@/components/novo-gasto-modal'
 import type { Categoria } from '@/components/novo-gasto-modal'
 import { Toast } from '@/components/toast'
@@ -20,22 +19,21 @@ type Props = {
 export function HomeClient({ currentApelido, apelidos, hideBottomNav = false, categorias }: Props) {
   const router = useRouter()
   const [modalOpen, setModalOpen] = useState(false)
-  const [capturaOpen, setCapturaOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
 
-  // ?modal=novo-gasto (push diário) abre o formulário; ?modal=captura, a captura rápida
+  // ?modal=novo-gasto (push diário) abre o formulário; ?modal=captura leva à conversa
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const modal = params.get('modal')
-    if (modal === 'novo-gasto' || modal === 'captura') {
-      if (modal === 'captura') setCapturaOpen(true)
-      else setModalOpen(true)
+    if (modal === 'captura') router.replace('/?modal=captura')
+    if (modal === 'novo-gasto') {
+      setModalOpen(true)
       // Limpa o param da URL sem recarregar a página
       const url = new URL(window.location.href)
       url.searchParams.delete('modal')
       window.history.replaceState({}, '', url.toString())
     }
-  }, [])
+  }, [router])
 
   const handleSuccess = useCallback((msg: string) => {
     setToast(msg)
@@ -58,21 +56,12 @@ export function HomeClient({ currentApelido, apelidos, hideBottomNav = false, ca
         categorias={categorias}
       />
 
-      {capturaOpen && (
-        <CapturaSheet
-          onClose={() => setCapturaOpen(false)}
-          onGuardado={pessoais => handleSuccess(pessoais > 0 ? '📝 Guardado. O que é só seu está na conversa.' : '📝 Guardado')}
-          onInterpretado={() => router.refresh()}
-          onPreencherCompleto={() => { setCapturaOpen(false); setModalOpen(true) }}
-        />
-      )}
-
       {toast && <Toast message={toast} onDismiss={dismissToast} />}
 
       {!hideBottomNav && <BottomNav />}
 
-      {/* FAB abre a captura rápida — oculto enquanto há algo aberto */}
-      {!modalOpen && !capturaOpen && <Fab onClick={() => setCapturaOpen(true)} />}
+      {/* Leva à conversa — oculto enquanto há algo aberto */}
+      {!modalOpen && <Fab />}
     </>
   )
 }
