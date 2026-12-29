@@ -147,6 +147,13 @@ Itens da notinha: nome impresso, nome padrão com o tamanho, grupo, quantidade, 
 
 **Áudio e foto** (`capturas.tipo`): o arquivo nunca é guardado, só a transcrição ou os itens. Antes de chamar a IA, a rota reserva a linha como `descartada` e `pessoal`, com o texto "Arquivo não lido": leitura que falha também conta no limite diário (60 áudios e 15 fotos por pessoa). Os gastos de um mesmo áudio têm o mesmo `created_at`.
 
+### `contas_mes` (migration 054)
+Só guarda exceções de uma recorrente num mês: "não teve este mês" (`pulada`), "pergunte depois" (`perguntar_em`) e quantos lembretes já foram (`lembretes`). Sem linha aqui e sem gasto no mês = esperando resposta.
+
+`recurring_templates.modo`: `automatico` (o `recurring-cron` registra sozinho) ou `perguntar` (padrão das novas; só vira gasto quando alguém confirma). `perguntar_desde` impede cobrar meses anteriores à troca ou à reativação.
+
+`v_contas_pendentes` lista o que venceu neste mês e no anterior sem resposta. Confirmar passa por `confirmar_conta` e adiar ou pular, por `adiar_conta`. `supabase/functions/recurring-cron/pendencias.ts` repete as regras da view: mudar as duas juntas.
+
 ### `lista_itens` (migration 051)
 
 Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprado`, ou `removido`. Um só item aberto por `chave` (nome sem acento, em minúsculas) em cada casal. Entra por `adicionar_item_lista` (não duplica) e sai por `fechar_compra`, que recusa notinha pessoal ou descartada. Autor e casal não mudam. No aparelho, a lista é uma cópia que sobe quando há internet; vale a última mudança.

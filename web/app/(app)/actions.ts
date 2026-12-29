@@ -9,8 +9,10 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
 import { carregarContexto } from '@/lib/captura/processar'
 import { porRegra, type Interpretacao } from '@/lib/captura/regra'
-import { dataValidaOuHoje } from '@/lib/captura/texto'
+import { dataValidaOuHoje, somarDias } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
+import { IGUAIS_PARA_OFERECER, iguaisSeguidas } from '@/lib/contas/agrupar'
+import type { RespostaConfirmar } from '@/lib/contas/estado'
 import { todayBRTStr } from '@/lib/date'
 import type { LinhaLista } from '@/lib/mercado/lista'
 import { GRUPOS, MAX_ITENS, textoDaNotinha, UNIDADES, type Correcao } from '@/lib/notinha'
@@ -45,6 +47,8 @@ const RecorrenteSchema = z.object({
   divisao: z.enum(['50_50', 'so_pagador', 'so_outro', 'customizada']).default('50_50'),
   split_pagador_pct: z.number().min(0).max(100).nullable().default(null),
   dia_do_mes: z.number().int().min(1).max(28),
+  /** Ausente = o padrão do banco (novas perguntam) ou, ao editar, como estava */
+  modo: z.enum(['automatico', 'perguntar']).optional(),
 })
 
 export type NovoGastoInput   = z.infer<typeof NovoGastoSchema>
@@ -501,7 +505,7 @@ export async function criarRecorrente(input: RecorrenteInput): Promise<ActionRes
   const parsed = RecorrenteSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
 
-  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes } = parsed.data
+  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo } = parsed.data
 
   if (divisao === 'customizada' && split_pagador_pct === null) {
     return { error: 'Informe o percentual para divisão customizada' }
@@ -524,6 +528,7 @@ export async function criarRecorrente(input: RecorrenteInput): Promise<ActionRes
       divisao,
       split_pagador_pct: divisao === 'customizada' ? split_pagador_pct : null,
       dia_do_mes,
+      ...(modo && { modo }),
       casal_id: casal.casalId,
     })
     .select('id')
@@ -542,7 +547,7 @@ export async function editarRecorrente(id: string, input: RecorrenteInput): Prom
   const parsed = RecorrenteSchema.safeParse(input)
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
 
-  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes } = parsed.data
+  const { categoria_id, valor_centavos, descricao, pagador_apelido, divisao, split_pagador_pct, dia_do_mes, modo } = parsed.data
 
   const pagadorId = await resolverPagadorId(pagador_apelido)
   if (!pagadorId) return { error: 'Usuário não encontrado.' }
@@ -558,6 +563,7 @@ export async function editarRecorrente(id: string, input: RecorrenteInput): Prom
       divisao,
       split_pagador_pct: divisao === 'customizada' ? split_pagador_pct : null,
       dia_do_mes,
+      ...(modo && { modo }),
     })
     .eq('id', id)
 
@@ -1092,4 +1098,118 @@ export async function fecharCompra(
   if (error?.message.includes('captura_invalida')) return { error: 'Esta notinha não fecha a lista do casal.' }
   if (error) throw new Error(`[fecharCompra] ${error.code}`)
   return { data: { fechados: fechados as number } }
+}
+
+// ── Contas que perguntam antes (054) ──────────────────────────
+
+const ContaSchema = z.object({
+  template_id: z.string().uuid(),
+  competencia: z.string().regex(/^\d{4}-\d{2}-01$/),
+})
+
+const revalidarContas = () => { revalidatePath('/painel'); revalidatePath('/recorrentes') }
+
+const ConfirmarContaSchema = ContaSchema.extend({
+  valor_centavos: z.number().int().positive('Informe o valor.').max(5_000_000, 'Valor muito alto (máximo R$ 50.000)'),
+})
+
+/** Registra a conta com o valor real. O banco impede que os dois registrem a mesma. */
+export async function confirmarConta(
+  input: z.infer<typeof ConfirmarContaSchema>,
+): Promise<{ data: RespostaConfirmar; error?: never } | { error: string; data?: never }> {
+  const parsed = ConfirmarContaSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Conta inválida.' }
+  const { template_id, competencia, valor_centavos } = parsed.data
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const supabase = createClient()
+  const { data: id, error } = await supabase.rpc('confirmar_conta', {
+    p_template_id: template_id, p_competencia: competencia, p_valor_centavos: valor_centavos,
+  })
+  if (error?.message.includes('conta_ja_registrada')) {
+    const { data } = await supabase.from('expenses').select('valor_total_centavos')
+      .eq('recurring_template_id', template_id).eq('cancelado', false)
+      .gte('data_compra', competencia).lte('data_compra', somarDias(competencia, 27)).limit(1)
+    revalidarContas()
+    return { data: { jaRegistrada: true, valor: data?.[0]?.valor_total_centavos ?? null } }
+  }
+  if (error?.message.includes('conta_indisponivel')) return { error: 'Esta conta foi removida.' }
+  if (error) throw new Error(`[confirmarConta] ${error.code}`)
+
+  revalidarContas()
+  return { data: { id: id as string, oferecer: await vemSempreIgual(template_id) } }
+}
+
+/** Três confirmações seguidas com o mesmo valor, contadas desde que a conta passou a perguntar. */
+async function vemSempreIgual(template_id: string): Promise<boolean> {
+  const supabase = createClient()
+  const { data: t } = await supabase.from('recurring_templates').select('perguntar_desde').eq('id', template_id).maybeSingle()
+  if (!t) return false
+  const { data } = await supabase.from('expenses').select('valor_total_centavos')
+    .eq('recurring_template_id', template_id).eq('cancelado', false).gte('data_compra', t.perguntar_desde)
+    .order('data_compra', { ascending: false }).limit(IGUAIS_PARA_OFERECER + 1)
+  return iguaisSeguidas((data ?? []).map(e => e.valor_total_centavos)) === IGUAIS_PARA_OFERECER
+}
+
+const DesfazerContaSchema = z.object({
+  template_id:    z.string().uuid(),
+  gasto_id:       z.string().uuid(),
+  valor_anterior: z.number().int().positive().max(5_000_000),
+})
+
+/** Cancela o gasto; a conta volta a ser perguntada, com o valor que tinha antes. */
+export async function desfazerConta(input: z.infer<typeof DesfazerContaSchema>): Promise<ActionResult> {
+  const parsed = DesfazerContaSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Conta inválida.' }
+  const { template_id, gasto_id, valor_anterior } = parsed.data
+
+  const supabase = createClient()
+  const { data, error } = await supabase.from('expenses').update({ cancelado: true })
+    .eq('id', gasto_id).eq('recurring_template_id', template_id).select('valor_total_centavos')
+  if (error) throw new Error(`[desfazerConta] ${error.code}`)
+  if (!data.length) return { error: 'Este gasto não existe mais.' }
+
+  // Um valor digitado errado não pode virar a sugestão. Se alguém já editou a conta, fica a edição.
+  const { error: erroValor } = await supabase.from('recurring_templates').update({ valor_centavos: valor_anterior })
+    .eq('id', template_id).eq('valor_centavos', data[0].valor_total_centavos)
+  if (erroValor) console.error('[desfazerConta] valor:', erroValor.code)
+
+  revalidarContas()
+  return { data: { id: gasto_id } }
+}
+
+const AdiarContaSchema = ContaSchema.extend({
+  /** nunca = não teve este mês; hoje = desfaz e volta a perguntar */
+  quando: z.enum(['amanha', 'nunca', 'hoje']),
+})
+
+export async function adiarConta(input: z.infer<typeof AdiarContaSchema>): Promise<ActionResult> {
+  const parsed = AdiarContaSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Conta inválida.' }
+  const { template_id, competencia, quando } = parsed.data
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const { error } = await createClient().rpc('adiar_conta', {
+    p_template_id: template_id, p_competencia: competencia,
+    p_perguntar_em: quando === 'nunca' ? null : somarDias(todayBRTStr(), quando === 'amanha' ? 1 : 0),
+  })
+  if (error?.message.includes('conta_indisponivel')) return { error: 'Esta conta foi removida.' }
+  if (error) throw new Error(`[adiarConta] ${error.code}`)
+  revalidarContas()
+  return { data: { id: template_id } }
+}
+
+const ModoContaSchema = z.object({ template_id: z.string().uuid(), modo: z.enum(['automatico', 'perguntar']) })
+
+export async function mudarModoConta(input: z.infer<typeof ModoContaSchema>): Promise<ActionResult> {
+  const parsed = ModoContaSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Conta inválida.' }
+  const { template_id, modo } = parsed.data
+  const { data, error } = await createClient().from('recurring_templates').update({ modo }).eq('id', template_id).select('id')
+  if (error) throw new Error(`[mudarModoConta] ${error.code}`)
+  if (!data.length) return { error: 'Esta conta foi removida.' }
+  revalidarContas()
+  return { data: { id: template_id } }
 }

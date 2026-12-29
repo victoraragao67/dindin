@@ -1,6 +1,6 @@
 /** Os agentes que já existem. Um novo entra aqui, com a tela carregada sob demanda. */
 
-export type AgenteId = 'dindin' | 'mercado'
+export type AgenteId = 'dindin' | 'contas' | 'mercado'
 
 export type Agente = {
   id: AgenteId
@@ -13,6 +13,7 @@ export type Agente = {
 
 export const AGENTES: Agente[] = [
   { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: '80 no mercado' },
+  { id: 'contas',  nome: 'Contas',  cor: '#1F5F5B', dica: 'Veio 92,50' },
   { id: 'mercado', nome: 'Mercado', cor: '#A04632', dica: 'Acabou o detergente' },
 ]
 
@@ -25,6 +26,11 @@ export const agente = (id: AgenteId) => AGENTES.find(a => a.id === id)!
 export const carregarMercado = () => import(/* webpackChunkName: "mercado" */ '@/components/assistente/mercado')
 
 export type ModuloMercado = Awaited<ReturnType<typeof carregarMercado>>
+
+/** Contas recorrentes, também sob demanda: carrega se houver conta esperando */
+export const carregarContas = () => import(/* webpackChunkName: "contas" */ '@/components/assistente/contas')
+
+export type ModuloContas = Awaited<ReturnType<typeof carregarContas>>
 
 /** "?agente=mercado" → mercado; qualquer outra coisa é a conversa */
 export const agenteDaBusca = (busca: string): AgenteId =>

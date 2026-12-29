@@ -2,7 +2,9 @@ import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { destinoDoCasal, getCasal } from '@/lib/supabase/get-casal'
 import { calcularSaldo } from '@/lib/saldo'
+import { COLUNAS_CONTA, semContas } from '@/lib/contas/pendentes'
 import { ehAdmin } from '@/lib/admin/check-admin'
+import type { ContaPendente } from '@/lib/contas/agrupar'
 import type { RespostaCasca } from '@/lib/casca'
 
 /**
@@ -25,7 +27,7 @@ export async function GET() {
   if (destino) return responder({ destino })
 
   const supabase = createClient()
-  const [pessoas, categorias, pendentes, saldo, fixas] = await Promise.all([
+  const [pessoas, categorias, pendentes, saldo, fixas, contas] = await Promise.all([
     supabase.from('users').select('id, apelido, tema, email'),
     supabase.from('categories').select('id, nome, emoji, ordem, aliases').eq('ativo', true).order('ordem'),
     // A RLS já deixa de fora as pessoais do outro
@@ -35,10 +37,11 @@ export async function GET() {
       .order('created_at'),
     supabase.from('v_saldo_atual').select('devedor_id, credor_id, valor_centavos'),
     supabase.from('v_recurring_imbalance').select('apelido, saldo_liquido_centavos'),
+    supabase.from('v_contas_pendentes').select(COLUNAS_CONTA).eq('casal_id', casal.casalId!),
   ])
 
   // Resposta pela metade apagaria dados bons guardados no aparelho
-  const falha = [pessoas, categorias, pendentes, saldo, fixas].find(r => r.error)?.error
+  const falha = [pessoas, categorias, pendentes, saldo, fixas, contas].find(r => r.error && !(r === contas && semContas(r.error)))?.error
   if (falha) {
     console.error('[api/casca]', falha.message)
     return Response.json({ erro: 'dados' }, { status: 503 })
@@ -57,6 +60,7 @@ export async function GET() {
         id, texto: texto_original, escopo, autor: criado_por, em: created_at, sugestao, tipo, loja, itens: captura_itens ?? [],
       })),
       saldo:      calcularSaldo(saldo.data?.[0] ?? null, pessoas.data ?? [], fixas.data ?? []).divida,
+      contas:     (contas.data ?? []) as unknown as ContaPendente[],
       em:         new Date().toISOString(),
     },
   })

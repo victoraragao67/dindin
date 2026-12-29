@@ -1,0 +1,236 @@
+'use client'
+
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import Link from 'next/link'
+import type { AgenteId } from '@/lib/agentes/registro'
+import type { DadosCasca } from '@/lib/casca'
+import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
+import { adiar, buscarMes, confirmar, lerRegistros, mudarModo, ouvirRegistros, pedir, separar, type Quem } from '@/lib/contas/estado'
+import { contaDoTexto, DIA_MAX, interpretarResposta } from '@/lib/contas/resposta'
+import { paraCampo } from '@/lib/notinha'
+import { CampoValor, CARTAO, Claro, ContasPendentes, CORES, Erro, Escuro, ID_PENDENTES, Texto, valorValido } from './cartao-conta'
+
+/* Tudo das contas, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
+
+export { ContasPendentes }
+
+/**
+ * "pode", "a água veio 92,50". false = não era resposta; string = o que dizer
+ * à pessoa ('' quando o próprio cartão já mostra).
+ */
+export function responderConta(texto: string, dados: DadosCasca, aba: AgenteId, quem: Quem): string | false {
+  if (aba === 'mercado') return false
+  const contas = ordenar(separar(dados.contas ?? [], lerRegistros(), quem.hoje).abertas)
+  const r = interpretarResposta(texto, contas, aba === 'contas')
+  if (!r) return false
+  document.getElementById(ID_PENDENTES)?.scrollIntoView({ block: 'start' })
+  if (r.tipo === 'qual') return `Qual delas? Diga o nome, como “${contas[0].descricao} veio 92,50”.`
+  if (r.tipo === 'nao') return `Não registrei. ${r.conta.descricao} continua esperando.`
+  if (r.tipo === 'confirmar') void confirmar(quem, r.conta, r.valor)
+  else void adiar(quem, r.conta, r.tipo === 'amanha' ? 'amanha' : 'nunca')
+  return ''
+}
+
+type Props = {
+  dados: DadosCasca
+  quem: Quem
+  /** Texto de "água vence dia 5": abre o cartão de cadastro */
+  rascunho: string | null
+  onRascunho: (texto: string | null) => void
+}
+
+export function Contas({ dados, quem, rascunho, onRascunho }: Props) {
+  const [mes, setMes] = useState<MesContas | null>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const [tocada, setTocada] = useState<string | null>(null)
+  const pedido = useRef(0)
+  const mapa = useSyncExternalStore(ouvirRegistros, lerRegistros, lerRegistros)
+  const pendentes = separar(dados.contas ?? [], mapa, quem.hoje).abertas
+
+  // `em` muda a cada resposta do servidor: a aba acompanha a conversa e o outro
+  useEffect(() => {
+    const n = ++pedido.current
+    void buscarMes().then(r => {
+      if (n !== pedido.current) return
+      if ('erro' in r) return setErro('Sem internet para ver as próximas contas.')
+      setErro(null)
+      setMes(r.ok)
+    })
+  }, [dados.em])
+
+  async function trocarModo(p: Proxima) {
+    setTocada(p.id)
+    const r = await mudarModo(quem.usuario, p.id, p.modo === 'automatico' ? 'perguntar' : 'automatico')
+    setTocada(null)
+    if ('erro' in r) return setErro(r.erro)
+    setErro(null)
+    setMes(m => m && { ...m, proximas: m.proximas.map(x => (x.id === p.id ? { ...x, modo: p.modo === 'automatico' ? 'perguntar' : 'automatico' } : x)) })
+    quem.mudou()
+  }
+
+  const esperando = pendentes.reduce((s, c) => s + c.valor_sugerido_centavos, 0)
+  return (
+    <main className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-4 pt-1">
+      {rascunho !== null && (
+        <NovaConta key={rascunho} texto={rascunho} dados={dados} quem={quem} onFim={() => onRascunho(null)} />
+      )}
+      <ContasPendentes dados={dados} quem={quem} titulo />
+      {pendentes.length === 0 && rascunho === null && mes && (
+        <h2 className="text-[27px] font-semibold leading-tight tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>
+          Nenhuma conta esperando.
+        </h2>
+      )}
+
+      {mes && (
+        <section aria-label="Próximas contas" className="shrink-0 rounded-[22px] border px-[18px] pb-2 pt-3.5" style={CORES}>
+          <h3 className="pb-2.5 text-base font-semibold">Próximas deste mês</h3>
+          {mes.proximas.length === 0 && <p className="pb-2.5 text-base" style={{ color: 'var(--muted)' }}>Nada mais vence este mês.</p>}
+          <ul>
+            {mes.proximas.map(p => (
+              <li key={p.id} className="border-t" style={{ borderColor: 'var(--border)' }}>
+                <button
+                  type="button"
+                  disabled={tocada === p.id}
+                  aria-label={`${p.descricao}, dia ${p.dia_do_mes}, ${reais(p.valor_centavos)}, ${p.modo === 'perguntar' ? 'pergunto antes' : 'registro sozinho'}. Tocar para mudar`}
+                  onClick={() => void trocarModo(p)}
+                  className="flex min-h-[56px] w-full items-center justify-between gap-3 py-2 text-left transition-opacity active:opacity-70 disabled:opacity-60"
+                >
+                  <span className="min-w-0 text-base [overflow-wrap:anywhere]">{p.descricao}
+                    <span className="block text-sm" style={{ color: 'var(--muted)' }}>
+                      Dia {p.dia_do_mes}, <span className="underline">{p.modo === 'automatico' ? 'registro sozinho' : p.adiadaPara ? `pergunto em ${diaPorExtenso(p.adiadaPara)}` : 'pergunto antes'}</span>
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-base font-bold">{reais(p.valor_centavos)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {mes && (
+        <dl className={`${CARTAO} space-y-1.5 text-base`} style={CORES}>
+          <Total nome="Registrado este mês" valor={mes.registrado} />
+          <Total nome="A vencer" valor={mes.aVencer} />
+          {esperando > 0 && <Total nome="Esperando resposta" valor={esperando} />}
+        </dl>
+      )}
+      {erro && <Erro>{erro}</Erro>}
+      <div className="flex flex-wrap items-center gap-x-5">
+        {rascunho === null && <Texto onClick={() => onRascunho('')}>Cadastrar uma conta</Texto>}
+        <Link href="/recorrentes" prefetch={false} className="flex min-h-[44px] items-center text-[15px] underline transition-opacity active:opacity-70">Ver todas</Link>
+      </div>
+    </main>
+  )
+}
+
+const Total = ({ nome, valor }: { nome: string; valor: number }) => (
+  <div className="flex justify-between gap-3"><dt style={{ color: 'var(--muted)' }}>{nome}</dt><dd className="font-semibold">{reais(valor)}</dd></div>
+)
+
+/** Cadastro por texto: a pessoa confere tudo antes de salvar. */
+function NovaConta({ texto, dados, quem, onFim }: { texto: string; dados: DadosCasca; quem: Quem; onFim: () => void }) {
+  const { eu, parceiro } = dados
+  const [lido] = useState(() => contaDoTexto(texto, dados.categorias, parceiro?.apelido ?? null))
+  const [nome, setNome] = useState(lido.nome)
+  const [dia, setDia] = useState(lido.dia ? String(lido.dia) : '')
+  const [valor, setValor] = useState(lido.valor ? paraCampo(lido.valor) : '')
+  const [categoria, setCategoria] = useState(lido.categoria_id ? String(lido.categoria_id) : '')
+  const [pagador, setPagador] = useState(lido.parceiroPaga && parceiro ? parceiro.id : eu.id)
+  const [deQuem, setDeQuem] = useState<string | null>(null)
+  const [modo, setModo] = useState<'perguntar' | 'automatico'>('perguntar')
+  const [erro, setErro] = useState<string | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const topo = useRef<HTMLFormElement>(null)
+  useEffect(() => { topo.current?.scrollIntoView({ block: 'start' }) }, [])
+
+  const n = /^\d{1,2}$/.test(dia) ? Number(dia) : 0
+  const pessoas = [eu, ...(parceiro ? [parceiro] : [])]
+
+  async function salvar() {
+    const centavos = valorValido(valor)
+    if (!nome.trim()) return setErro('Diga o nome da conta.')
+    if (n < 1 || n > DIA_MAX) {
+      return setErro(n > DIA_MAX && n <= 31 ? 'Nem todo mês tem esse dia. Use até o dia 28.' : 'Diga o dia, de 1 a 28.')
+    }
+    if (!centavos) return setErro('Escreva só o valor, como 92,50.')
+    if (!categoria) return setErro('Escolha a categoria.')
+    setOcupado(true)
+    const r = await pedir({
+      acao: 'criar', usuario: quem.usuario, descricao: nome.trim(), dia_do_mes: n, valor_centavos: centavos,
+      categoria_id: Number(categoria), pagador_apelido: pessoas.find(p => p.id === pagador)!.apelido,
+      divisao: !deQuem ? '50_50' : deQuem === pagador ? 'so_pagador' : 'so_outro', modo,
+    })
+    setOcupado(false)
+    if ('erro' in r) return setErro(r.erro)
+    quem.mudou()
+    onFim()
+  }
+
+  const campo = 'mt-1 h-12 w-full min-w-0 rounded-xl border bg-transparent px-3 text-base'
+  return (
+    <form
+      ref={topo}
+      aria-label="Conta nova"
+      className={`${CARTAO} flex flex-col gap-3.5`}
+      style={CORES}
+      onChange={() => setErro(null)}
+      onSubmit={e => { e.preventDefault(); void salvar() }}
+    >
+      <h2 className="text-[27px] font-semibold leading-tight tracking-tight" style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}>Conta que se repete todo mês</h2>
+      {parceiro && <p className="text-sm" style={{ color: 'var(--muted)' }}>É do casal: {parceiro.apelido} também vê.</p>}
+      <label className="text-sm">Nome
+        <input value={nome} maxLength={80} onChange={e => setNome(e.target.value)} className={campo} style={{ borderColor: 'var(--border)' }} />
+      </label>
+      <div className="flex gap-2.5">
+        <label className="w-24 text-sm">Dia
+          <input inputMode="numeric" value={dia} maxLength={2} onChange={e => setDia(e.target.value)} className={campo} style={{ borderColor: 'var(--border)' }} />
+        </label>
+        <label className="min-w-0 flex-1 text-sm">Valor (R$)
+          <CampoValor valor={valor} onMudar={setValor} className="mt-1 w-full" />
+        </label>
+      </div>
+      {lido.diaPedido && <p className="text-sm">Nem todo mês tem dia {lido.diaPedido}. Sugiro o dia 28.</p>}
+      {n >= 1 && n <= DIA_MAX && n < Number(quem.hoje.slice(8)) && (
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>O dia {n} já passou: {modo === 'perguntar' ? 'pergunto da conta deste mês assim que você salvar' : 'registro a deste mês amanhã cedo'}.</p>
+      )}
+      <label className="text-sm">Categoria
+        <select value={categoria} onChange={e => setCategoria(e.target.value)} className={campo} style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+          <option value="">Escolher</option>
+          {dados.categorias.map(c => <option key={c.id} value={c.id}>{c.emoji} {c.nome}</option>)}
+        </select>
+      </label>
+      {parceiro && (
+        <>
+          <Escolha nome="Quem paga" atual={pagador} onMudar={setPagador} opcoes={pessoas.map(p => [p.id, p.apelido])} />
+          <Escolha nome="De quem é" atual={deQuem} onMudar={setDeQuem} opcoes={[[null, '50/50'], ...pessoas.map((p): [string, string] => [p.id, `Só ${p.apelido}`])]} />
+        </>
+      )}
+      <Escolha nome="No vencimento" atual={modo} onMudar={setModo} opcoes={[['perguntar', 'Pergunte antes'], ['automatico', 'Registre sozinho']]} />
+      {erro && <Erro>{erro}</Erro>}
+      <div className="flex flex-wrap gap-2">
+        <Escuro submeter desligado={ocupado}>{ocupado ? 'Salvando…' : 'Salvar conta'}</Escuro>
+        <Claro onClick={onFim}>Descartar</Claro>
+      </div>
+    </form>
+  )
+}
+
+function Escolha<T extends string | null>({ nome, atual, opcoes, onMudar }: { nome: string; atual: T; opcoes: [T, string][]; onMudar: (v: T) => void }) {
+  return (
+    <div role="group" aria-label={nome} className="space-y-1">
+      <p className="text-sm">{nome}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {opcoes.map(([v, rotulo]) => (
+          <button
+            key={rotulo}
+            type="button"
+            aria-pressed={v === atual}
+            onClick={() => onMudar(v)}
+            className="min-h-[44px] rounded-full border px-3.5 text-sm font-semibold transition-opacity active:opacity-70"
+            style={v === atual ? { background: 'var(--ink)', borderColor: 'var(--ink)', color: 'var(--card)' } : { background: 'var(--bg)', borderColor: 'var(--border)' }}
+          >{rotulo}</button>
+        ))}
+      </div>
+    </div>
+  )
+}

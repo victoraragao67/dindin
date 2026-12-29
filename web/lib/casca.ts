@@ -1,6 +1,7 @@
 import type { CategoriaCaptura } from './captura/texto'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao, Pessoa } from './captura/regra'
+import type { ContaPendente } from './contas/agrupar'
 import type { ItemNota } from './notinha'
 import type { Divida } from './saldo'
 
@@ -32,6 +33,8 @@ export type DadosCasca = {
   categorias: (CategoriaCaptura & { emoji: string; ordem: number })[]
   pendentes: Pendente[]
   saldo: Divida | null
+  /** Esperando resposta. Ausente no que foi guardado por versão anterior do app */
+  contas?: ContaPendente[]
   /** Quando o servidor respondeu (ISO) */
   em: string
 }

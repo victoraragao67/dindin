@@ -1,8 +1,9 @@
 /**
  * Edge Function: recurring-cron
  *
- * Gera expenses para todos os recurring_templates ativos cujo
- * dia_do_mes bate com o dia atual em BRT (UTC-3).
+ * Gera expenses para os recurring_templates ativos no modo 'automatico'
+ * cujo dia_do_mes já chegou em BRT (UTC-3). Os do modo 'perguntar' nunca
+ * viram gasto aqui: quem paga recebe um aviso e responde no app.
  *
  * Agendamento: 0 11 * * *  (11:00 UTC = 08:00 BRT)
  *
@@ -16,6 +17,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import webpush from 'npm:web-push@3.6.7'
+import { avisoDe, deveAvisar, mesAnterior, pendencias, type Conta, type Excecao, type Gasto } from './pendencias.ts'
 
 Deno.serve(async (_req: Request) => {
   const supabase = createClient(
@@ -42,6 +44,8 @@ Deno.serve(async (_req: Request) => {
     .from('recurring_templates')
     .select('id, casal_id, pagador_id, categoria_id, valor_centavos, descricao, divisao, split_pagador_pct, dia_do_mes')
     .eq('ativo', true)
+    // Sem este filtro, o robô registraria antes de perguntar
+    .eq('modo', 'automatico')
     .lte('dia_do_mes', diaAtual)
 
   if (fetchError) {
@@ -79,6 +83,22 @@ Deno.serve(async (_req: Request) => {
   const jaGerados = new Set(
     (existentes ?? []).map((e: { recurring_template_id: string }) => e.recurring_template_id)
   )
+
+  // "Não teve este mês" vale mesmo que a conta tenha passado a automática depois
+  const { data: puladas, error: puladasError } = await supabase
+    .from('contas_mes')
+    .select('template_id')
+    .in('template_id', lista.map((t: { id: string }) => t.id))
+    .eq('competencia', `${year}-${month}-01`)
+    .eq('pulada', true)
+  if (puladasError) {
+    console.error('[recurring-cron] erro ao buscar as puladas:', puladasError.message)
+    return new Response(
+      JSON.stringify({ error: puladasError.message }),
+      { status: 500, headers: { 'Content-Type': 'application/json' } }
+    )
+  }
+  for (const p of puladas ?? []) jaGerados.add(p.template_id)
 
   // ── Processar cada template ───────────────────────────────
   for (const t of lista) {
@@ -192,8 +212,99 @@ Deno.serve(async (_req: Request) => {
     }
   }
 
+  try {
+    await avisarPendentes(supabase, `${year}-${month}-${String(diaAtual).padStart(2, '0')}`)
+  } catch (err) {
+    console.error('[recurring-cron] erro ao avisar contas pendentes:', err instanceof Error ? err.message : err)
+  }
+
   return new Response(
     JSON.stringify(resumo),
     { headers: { 'Content-Type': 'application/json' } }
   )
 })
+
+/**
+ * Avisa quem paga das contas que esperam resposta. Mesmas regras de
+ * v_contas_pendentes, mas o service_role ignora a RLS: toda consulta e todo
+ * envio são de um casal por vez.
+ */
+// deno-lint-ignore no-explicit-any
+async function avisarPendentes(supabase: any, hoje: string) {
+  const { data: contas, error } = await supabase
+    .from('recurring_templates')
+    .select('id, casal_id, pagador_id, descricao, valor_centavos, dia_do_mes, perguntar_desde')
+    .eq('ativo', true)
+    .eq('modo', 'perguntar')
+  if (error) throw new Error(error.message)
+
+  const porCasal = new Map<string, Conta[]>()
+  for (const c of (contas ?? []) as Conta[]) porCasal.set(c.casal_id, [...(porCasal.get(c.casal_id) ?? []), c])
+  if (porCasal.size === 0) return
+
+  const { data: ativos, error: ativosError } = await supabase
+    .from('casais').select('id').eq('status', 'active').in('id', [...porCasal.keys()])
+  if (ativosError) throw new Error(ativosError.message)
+
+  webpush.setVapidDetails(
+    Deno.env.get('VAPID_SUBJECT')!,
+    Deno.env.get('NEXT_PUBLIC_VAPID_PUBLIC_KEY')!,
+    Deno.env.get('VAPID_PRIVATE_KEY')!
+  )
+
+  for (const { id: casalId } of ativos ?? []) {
+    try {
+      const doCasal = porCasal.get(casalId)!
+      const [gastos, excecoes] = await Promise.all([
+        supabase.from('expenses').select('recurring_template_id, data_compra')
+          .eq('casal_id', casalId).eq('cancelado', false)
+          .in('recurring_template_id', doCasal.map(c => c.id))
+          .gte('data_compra', mesAnterior(hoje)),
+        supabase.from('contas_mes').select('template_id, competencia, pulada, perguntar_em, lembretes, updated_at')
+          .eq('casal_id', casalId).gte('competencia', mesAnterior(hoje)),
+      ])
+      if (gastos.error || excecoes.error) throw new Error((gastos.error ?? excecoes.error).message)
+
+      const esperando = pendencias(doCasal, gastos.data as Gasto[], excecoes.data as Excecao[], hoje)
+      for (const pagador of new Set(esperando.map(p => p.conta.pagador_id))) {
+        const dele = esperando.filter(p => p.conta.pagador_id === pagador)
+        // Só interrompe se alguma está na vez de lembrar; aí o aviso conta todas
+        const naVez = dele.filter(p => deveAvisar(p, hoje))
+        if (naVez.length === 0) continue
+
+        const { data: subs } = await supabase
+          .from('push_subscriptions').select('endpoint, p256dh, auth')
+          .eq('user_id', pagador).eq('ativo', true)
+        if (!subs?.length) continue
+
+        const payload = JSON.stringify({ title: 'Contas', body: avisoDe(dele, hoje), url: '/?agente=contas' })
+        const envios = await Promise.all(subs.map(async (sub: { endpoint: string; p256dh: string; auth: string }) => {
+          try {
+            await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
+            return true
+          } catch (err) {
+            if ((err as { statusCode?: number }).statusCode === 410) {
+              await supabase.from('push_subscriptions').update({ ativo: false }).eq('endpoint', sub.endpoint)
+            }
+            return false
+          }
+        }))
+        if (!envios.includes(true)) continue
+
+        // Só estas colunas: "não teve" e "pergunte amanhã" ficam como estão
+        const { error: contaError } = await supabase.from('contas_mes').upsert(
+          naVez.map(p => ({
+            template_id: p.conta.id, competencia: p.competencia, casal_id: casalId,
+            lembretes: p.lembretes + 1, updated_at: new Date().toISOString(),
+          })),
+          { onConflict: 'template_id,competencia' }
+        )
+        if (contaError) console.error('[recurring-cron] erro ao contar lembretes:', contaError.message)
+        console.log(`[recurring-cron] casal ${casalId}: aviso de ${dele.length} conta(s) pendente(s)`)
+      }
+    } catch (err) {
+      // Um casal com erro não impede o aviso dos outros
+      console.error(`[recurring-cron] casal ${casalId}:`, err instanceof Error ? err.message : err)
+    }
+  }
+}

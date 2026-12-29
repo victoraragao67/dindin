@@ -79,6 +79,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
 
   // ── Recorrente ──────────────────────────────────────────────
   const [diaDoMes, setDiaDoMes]       = useState(1)
+  const [aoVencer, setAoVencer]       = useState<'perguntar' | 'automatico'>('perguntar')
   const [descricaoMain, setDescricaoMain] = useState('')   // obrigatória p/ recorrente
 
   // ── Avançado (gastos) ───────────────────────────────────────
@@ -131,6 +132,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
           setSplitValorOutro(String(val - Math.floor(val * pctRec / 100)))
         }
         setDiaDoMes(editando.dia_do_mes)
+        setAoVencer(editando.modo ?? 'perguntar')
       } else if (editandoGasto) {
         setRawDigits(String(editandoGasto.valor_total_centavos))
         setCategoriaId(editandoGasto.categoria_id)
@@ -167,6 +169,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
       setPagador(currentApelido)
       setDescricaoMain('')
       setDiaDoMes(1)
+      setAoVencer('perguntar')
       setAvancadoOpen(false)
       setParcelas(1)
       setDivisao('50_50')
@@ -259,6 +262,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
         divisao,
         split_pagador_pct: divisao === 'customizada' ? splitPct : null,
         dia_do_mes: diaDoMes,
+        modo: aoVencer,
       }
       result = editando
         ? await editarRecorrente(editando.id, payload)
@@ -460,6 +464,30 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
                   >+</button>
                   <span className="text-sm" style={{ color: 'var(--muted)' }}>de cada mês</span>
                 </div>
+              </div>
+
+              {/* O que fazer quando vence */}
+              <div role="group" aria-labelledby="ao-vencer">
+                <p id="ao-vencer" className="text-xs font-medium mb-3" style={{ color: 'var(--muted)' }}>NO VENCIMENTO</p>
+                <div className="flex gap-2">
+                  {([['perguntar', 'Pergunte antes'], ['automatico', 'Registre sozinho']] as const).map(([v, rotulo]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      aria-pressed={aoVencer === v}
+                      onClick={() => setAoVencer(v)}
+                      className="flex-1 py-3 rounded-xl font-medium text-sm transition-opacity active:opacity-70"
+                      style={{
+                        background: aoVencer === v ? 'var(--sage)' : 'var(--bg-2)',
+                        color: aoVencer === v ? '#fff' : 'var(--ink)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >{rotulo}</button>
+                  ))}
+                </div>
+                <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
+                  {aoVencer === 'perguntar' ? 'Só registro depois que um de vocês confirmar o valor. Bom para água e luz.' : 'Registro no dia, sempre com este valor. Bom para assinaturas.'}
+                </p>
               </div>
 
               {/* Descrição (obrigatória) */}

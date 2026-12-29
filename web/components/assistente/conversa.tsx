@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import Link from 'next/link'
-import { agente as dadosDo, agenteDaBusca, carregarMercado, type AgenteId, type ModuloMercado } from '@/lib/agentes/registro'
+import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, type AgenteId, type ModuloContas, type ModuloMercado } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
 import { enviarArquivo, reduzirFoto, type EnvioLocal } from '@/lib/arquivo-local'
@@ -34,6 +34,7 @@ type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; 
 /** Fora do peso da abertura; a página inicial cita o arquivo pelo nome */
 const carregarNotinha = () => import(/* webpackChunkName: "notinha" */ './notinha')
 
+const AVISO_LISTA_MS = 5000
 const TENTAR_DE_NOVO_MS = 30_000
 /** De quanto em quanto tempo o "há X min" é refeito */
 const RELOGIO_MS = 30_000
@@ -60,6 +61,9 @@ export function Conversa() {
   const [notinha, setNotinha] = useState<{ id: string; Tela: typeof TelaNotinha } | null>(null)
   const [agente, setAgente] = useState<AgenteId>('dindin')
   const [mercado, setMercado] = useState<ModuloMercado | null>(null)
+  const [contas, setContas] = useState<ModuloContas | null>(null)
+  /** Conta nova sendo conferida: o texto que a pessoa escreveu */
+  const [rascunho, setRascunho] = useState<string | null>(null)
   const [falas, setFalas] = useState<Fala[]>([])
   /** Conferências deixadas para depois nesta abertura */
   const [depois, setDepois] = useState<string[]>([])
@@ -193,6 +197,9 @@ export function Conversa() {
     if (id === 'mercado') {
       carregarMercado().then(setMercado).catch(() => setAviso('Não consegui abrir a lista. Tente de novo com internet.'))
     }
+    if (id === 'contas') {
+      carregarContas().then(setContas).catch(() => setAviso('Não consegui abrir as contas. Tente de novo com internet.'))
+    }
   }, [])
 
   /** Troca local; o endereço muda para o "voltar" do iPhone funcionar. */
@@ -200,8 +207,13 @@ export function Conversa() {
     if (id === agente) return
     setAviso('')
     if (id !== 'dindin') {
-      window.history.pushState(null, '', `/?agente=${id}`)
-      empurrou.current = true
+      // De uma aba para outra, "voltar" continua levando à conversa
+      if (agente === 'dindin') {
+        window.history.pushState(null, '', `/?agente=${id}`)
+        empurrou.current = true
+      } else {
+        window.history.replaceState(null, '', `/?agente=${id}`)
+      }
       abrirAgente(id)
     } else if (empurrou.current) {
       window.history.back()
@@ -217,6 +229,18 @@ export function Conversa() {
     window.addEventListener('popstate', voltou)
     return () => window.removeEventListener('popstate', voltou)
   }, [abrirAgente])
+
+  // Há conta esperando: o cartão dela também aparece na conversa
+  const temContas = !!dados?.contas?.length
+  useEffect(() => { if (temContas) void carregarContas().then(setContas).catch(() => {}) }, [temContas])
+
+  // "Na lista: Café" cobriria "Terminei a compra": some sozinho. Pergunta com botões fica.
+  const avisoDaLista = falas.find(f => f.agente === 'mercado' && f.tipo === 'lista')
+  useEffect(() => {
+    if (!avisoDaLista) return
+    const t = setTimeout(() => setFalas(l => l.filter(f => f !== avisoDaLista)), AVISO_LISTA_MS)
+    return () => clearTimeout(t)
+  }, [avisoDaLista])
 
   // Compra registrada: sem notinha, saem os marcados; com notinha, a pessoa confere
   const euId = dados?.eu.id
@@ -445,14 +469,29 @@ export function Conversa() {
     sincronizar(false)
   }
 
-  /** Na aba Mercado só a última resposta fica à vista; na conversa, todas. */
+  /** Contas não vão para a fila: a resposta sobe na hora, ou não vale. */
+  const quem = (usuario: string) => ({ usuario, hoje: todayBRTStr(), mudou: () => sincronizar(true) })
+
+  /** Fora da conversa só a última resposta fica à vista; na conversa, todas. */
   const naAba = (l: Fala[], a: AgenteId) => (a === 'dindin' ? l : l.filter(f => f.agente !== a))
 
   /** Vai para o agente certo sem a pessoa escolher. Sem saber quem é, tudo é gasto: nada se perde. */
   async function responder(texto: string, aba: AgenteId): Promise<void> {
-    const destino = dadosRef.current ? rotear(texto, aba, dadosRef.current.categorias) : 'registro'
+    const d = dadosRef.current
+    if (d?.contas?.length && aba !== 'mercado') {
+      const resposta = await carregarContas().then(m => m.responderConta(texto, d, aba, quem(d.eu.id))).catch(() => false as const)
+      if (resposta !== false) {
+        limpar()
+        return setAviso(resposta)
+      }
+    }
+    const destino = d ? rotear(texto, aba, d.categorias) : 'registro'
     if (destino === 'registro') return registrar(texto)
     limpar()
+    if (destino === 'conta') {
+      setRascunho(texto)
+      return trocar('contas')
+    }
     const fala: Fala = { id: crypto.randomUUID(), texto, em: Date.now(), agente: aba, tipo: destino }
     if (destino === 'lista') return porNaLista(fala, false)
     setFalas(l => [...naAba(l, aba), fala])
@@ -601,7 +640,14 @@ export function Conversa() {
       onDescartar={() => setEnvios(l => l.filter(x => x.id !== e.id))}
     />
   )
-  const falaDaLista = falas.find(f => f.agente === 'mercado')
+  const falaDaAba = falas.find(f => f.agente === agente)
+  /** Nas outras abas, a resposta fica logo acima do campo */
+  const respostas = (falaDaAba || envios.length > 0) && (
+    <div className="max-h-[40%] shrink-0 space-y-3 overflow-y-auto px-5 pb-3">
+      {falaDaAba && cartaoDaFala(falaDaAba)}
+      {envios.map(envioNaTela)}
+    </div>
+  )
   const aberta = notinha ? [...itens, ...doServidor].find(i => i.id === notinha.id) : undefined
 
   return (
@@ -632,16 +678,19 @@ export function Conversa() {
           onFoto={foto => void fotografar(foto, true)}
           onSemNotinha={(centavos, chaves) => void semNotinha(centavos, chaves)}
         >
-          {(falaDaLista || envios.length > 0) && (
-            <div className="max-h-[40%] shrink-0 space-y-3 overflow-y-auto px-5 pb-3">
-              {falaDaLista && cartaoDaFala(falaDaLista)}
-              {envios.map(envioNaTela)}
-            </div>
-          )}
+          {respostas}
         </mercado.Mercado>
-      ) : <main className="flex-1 px-5 pt-1 text-base" style={{ color: 'var(--muted)' }}>{!aviso && 'Abrindo a lista…'}</main>) : (
+      ) : <main className="flex-1 px-5 pt-1 text-base" style={{ color: 'var(--muted)' }}>{!aviso && 'Abrindo a lista…'}</main>) : agente === 'contas' ? (
+        <>
+          {dados && contas
+            ? <contas.Contas dados={dados} quem={quem(dados.eu.id)} rascunho={rascunho} onRascunho={setRascunho} />
+            : <main className="flex-1 px-5 pt-1 text-base" style={{ color: 'var(--muted)' }}>{!aviso && 'Abrindo as contas…'}</main>}
+          {respostas}
+        </>
+      ) : (
       <main className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-4 pt-1">
         {dados && <Saldo dados={dados} agora={agora} />}
+        {dados && contas && <contas.ContasPendentes dados={dados} quem={quem(dados.eu.id)} />}
 
         {doServidor.length > 0 && (
           <section aria-label="Para confirmar" className="flex shrink-0 flex-col gap-3.5">
@@ -706,9 +755,10 @@ export function Conversa() {
       <Compositor
         campo={campo}
         pronto={pronto}
-        dica={!naLista && escopo === 'pessoal' ? '60 na academia' : dadosDo(agente).dica}
-        rotulo={naLista ? 'O que falta em casa' : 'O que você gastou'}
-        escopo={naLista ? null : escopo}
+        dica={agente === 'contas' && !temContas ? 'Água vence dia 5, uns 80'
+          : agente === 'dindin' && escopo === 'pessoal' ? '60 na academia' : dadosDo(agente).dica}
+        rotulo={naLista ? 'O que falta em casa' : agente === 'contas' ? 'Resposta ou conta nova' : 'O que você gastou'}
+        escopo={agente === 'dindin' ? escopo : null}
         onEscopo={trocarEscopo}
         onEnviar={enviar}
         onFalar={dados && grava ? () => { setAviso(''); setOuvindo(true) } : undefined}
