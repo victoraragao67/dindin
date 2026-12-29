@@ -8,6 +8,10 @@ import { NextResponse, type NextRequest } from 'next/server'
  * - Redireciona para / se já autenticado tentando acessar /login.
  */
 export async function middleware(request: NextRequest) {
+  // Atalho do iPhone: não tem sessão, autentica por token na própria rota.
+  // Comparação exata de propósito — nenhuma outra rota /api fica aberta.
+  if (request.nextUrl.pathname === '/api/captura') return NextResponse.next()
+
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(

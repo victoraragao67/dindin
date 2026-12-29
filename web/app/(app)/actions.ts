@@ -4,6 +4,9 @@ import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { getCasal } from '@/lib/supabase/get-casal'
+import { getUser } from '@/lib/supabase/get-user'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { gerarToken, hashToken } from '@/lib/captura/token'
 import { todayBRTStr } from '@/lib/date'
 
 // ── Schemas ───────────────────────────────────────────────────
@@ -164,6 +167,134 @@ export async function cancelarGasto(id: string): Promise<ActionResult> {
 
   revalidatePath('/')
   return { data: { id } }
+}
+
+// ── Capturas (fila "a revisar") ───────────────────────────────
+
+const TextoCapturaSchema = z.string().trim().min(1, 'Escreva o que você gastou.').max(500, 'Texto muito longo.')
+
+/** Só grava o texto. A interpretação vem depois, em /api/captura/interpretar. */
+export async function criarCaptura(texto: string): Promise<ActionResult> {
+  const parsed = TextoCapturaSchema.safeParse(texto)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Texto inválido.' }
+
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('capturas')
+    .insert({
+      casal_id: casal.casalId,
+      criado_por: user.id,
+      canal: 'app',
+      texto_original: parsed.data,
+      data_compra: todayBRTStr(),
+    })
+    .select('id')
+    .single()
+
+  if (error) {
+    console.error('[criarCaptura]', error.message)
+    return { error: 'Erro ao guardar. Tente novamente.' }
+  }
+
+  revalidatePath('/')
+  return { data: { id: data.id } }
+}
+
+export async function confirmarCaptura(id: string, input: NovoGastoInput): Promise<ActionResult> {
+  const parsed = NovoGastoSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
+  const g = parsed.data
+
+  if (g.divisao === 'customizada' && g.split_pagador_pct === null) {
+    return { error: 'Informe o percentual para divisão customizada' }
+  }
+
+  const casal = await getCasal()
+  if (!casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const pagadorId = await resolverPagadorId(g.pagador_apelido)
+  if (!pagadorId) return { error: 'Usuário não encontrado.' }
+
+  // RPC atômica: cria o gasto e fecha a captura juntos (sem gasto em dobro)
+  const supabase = createClient()
+  const { data, error } = await supabase.rpc('confirmar_captura', {
+    p_captura_id: id,
+    p_valor_centavos: g.valor_total_centavos,
+    p_categoria_id: g.categoria_id,
+    p_pagador_id: pagadorId,
+    p_data_compra: g.data_compra ?? todayBRTStr(),
+    p_descricao: g.descricao,
+    p_parcelas: g.parcelas,
+    p_divisao: g.divisao,
+    p_split_pagador_pct: g.divisao === 'customizada' ? g.split_pagador_pct : null,
+  })
+
+  if (error) {
+    if (error.message.includes('captura_indisponivel')) {
+      revalidatePath('/')
+      return { error: 'Esta anotação já foi resolvida.' }
+    }
+    console.error('[confirmarCaptura]', error.message)
+    return { error: 'Erro ao confirmar gasto. Tente novamente.' }
+  }
+
+  revalidatePath('/')
+  revalidatePath('/gastos')
+  return { data: { id: data as string } }
+}
+
+export async function descartarCaptura(id: string): Promise<ActionResult> {
+  const supabase = createClient()
+  const { data, error } = await supabase
+    .from('capturas')
+    .update({ status: 'descartada', resolvido_em: new Date().toISOString() })
+    .eq('id', id)
+    .eq('status', 'pendente')
+    .select('id')
+
+  if (error) {
+    console.error('[descartarCaptura]', error.message)
+    return { error: 'Erro ao descartar. Tente novamente.' }
+  }
+
+  revalidatePath('/')
+  if (!data || data.length === 0) return { error: 'Esta anotação já foi resolvida.' }
+  return { data: { id } }
+}
+
+/** Gera o código do Atalho do iPhone e revoga o anterior. Devolvido uma única vez. */
+export async function gerarTokenAtalho(): Promise<{ token: string; error?: never } | { error: string; token?: never }> {
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  // captura_tokens só é acessível via service_role; filtrado pelo usuário verificado
+  const admin = createAdminClient()
+  const { error: revogarErr } = await admin
+    .from('captura_tokens')
+    .update({ revogado_em: new Date().toISOString() })
+    .eq('user_id', user.id)
+    .is('revogado_em', null)
+
+  if (revogarErr) {
+    console.error('[gerarTokenAtalho] revogar:', revogarErr.message)
+    return { error: 'Erro ao gerar código. Tente novamente.' }
+  }
+
+  const token = gerarToken()
+  const { error } = await admin
+    .from('captura_tokens')
+    .insert({ user_id: user.id, token_hash: hashToken(token) })
+
+  if (error) {
+    console.error('[gerarTokenAtalho] inserir:', error.message)
+    return { error: 'Erro ao gerar código. Tente novamente.' }
+  }
+
+  // Sem revalidatePath: recarregar a tela apagaria o código antes de copiar
+  return { token }
 }
 
 // ── Recorrentes ───────────────────────────────────────────────
