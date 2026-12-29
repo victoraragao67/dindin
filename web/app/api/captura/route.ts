@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { separarGastos } from '@/lib/captura/escopo'
-import { processarCaptura } from '@/lib/captura/processar'
+import { carregarContexto, processarCaptura } from '@/lib/captura/processar'
 import { hashToken, tokenDoHeader } from '@/lib/captura/token'
 import { formatCurrency } from '@/lib/money'
 import { todayBRTStr } from '@/lib/date'
@@ -70,14 +70,15 @@ export async function POST(request: Request) {
   }
   if ((count ?? 0) >= LIMITE_DIARIO) return erro(429, 'Limite de hoje atingido. Registre pelo app.')
 
-  const { data: categorias } = await db
-    .from('categories')
-    .select('id, nome, aliases')
-    .eq('casal_id', membro.casal_id)
-    .eq('ativo', true)
+  const ctx = await carregarContexto(
+    db, { casal_id: membro.casal_id, criado_por: tokenRow.user_id, texto_original: corpo.data.texto }, hoje,
+  )
+  // Sem saber quem é o outro, "joia pra Fulana" entraria como do casal: melhor não gravar
+  if (!ctx) return erro(500, 'Não consegui guardar. Tente de novo.')
+  const { categorias, parceiro } = ctx
 
   // De quem é cada gasto se decide aqui, antes de gravar. Sem indicação, do casal.
-  const gastos = separarGastos(corpo.data.texto, 'casal', categorias ?? [])
+  const gastos = separarGastos(corpo.data.texto, 'casal', categorias, parceiro?.apelido)
 
   // Grava primeiro: a captura não pode se perder por causa da IA
   const { data: capturas, error } = await db
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
 
   const itens = lidas.flat().map(g => {
     if (!g.valor) return 'um sem valor, complete no DinDin'
-    const nome = categorias?.find(c => c.id === g.categoria)?.nome
+    const nome = categorias.find(c => c.id === g.categoria)?.nome
     return formatCurrency(g.valor).replace(/\u00a0/g, ' ')
       + (nome ? ` em ${nome}` : '')
       + (g.escopo === 'pessoal' ? ', só seu' : '')

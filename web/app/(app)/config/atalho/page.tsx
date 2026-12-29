@@ -4,6 +4,7 @@ import { redirect } from 'next/navigation'
 import { AtalhoToken } from '@/components/atalho-token'
 import { getUser } from '@/lib/supabase/get-user'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { BottomNav } from '@/components/bottom-nav'
 
 export const metadata = { title: 'Atalho do iPhone' }
 
@@ -43,7 +44,7 @@ export default async function AtalhoPage() {
   ]
 
   return (
-    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)' }}>
+    <div className="flex flex-col min-h-[100dvh]" style={{ background: 'var(--bg)', paddingBottom: 'calc(56px + env(safe-area-inset-bottom))' }}>
       <header
         className="flex items-center gap-3 px-4 py-4 border-b shrink-0"
         style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
@@ -88,6 +89,8 @@ export default async function AtalhoPage() {
           </ol>
         </section>
       </div>
+
+      <BottomNav />
     </div>
   )
 }

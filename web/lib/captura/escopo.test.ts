@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { escopoDoTexto, separarGastos, type Escopo } from './escopo'
+import { separarGastos, sinalDeEscopo, type Escopo } from './escopo'
 
 const categorias = [
   { id: 1, nome: 'Mercado', aliases: ['feira'] },
   { id: 2, nome: 'Transporte', aliases: ['uber', '99'] },
 ]
 const separar = (texto: string, seletor: Escopo = 'casal') =>
-  separarGastos(texto, seletor, categorias).map(g => [g.texto, g.escopo, ...(g.duvida ? ['duvida'] : [])])
+  separarGastos(texto, seletor, categorias, 'Bia').map(g => [g.texto, g.escopo, ...(g.duvida ? ['duvida'] : [])])
 
-describe('escopoDoTexto', () => {
+describe('sinalDeEscopo', () => {
   it.each<[string, Escopo | null]>([
     ['300 presente, só meu', 'pessoal'],
     ['60 na academia SO MINHA', 'pessoal'],
@@ -23,7 +23,7 @@ describe('escopoDoTexto', () => {
     ['300 dividir em 3x', null],
     ['100 obra da casa da minha mãe', null],
     ['80 da casa, só meu', 'pessoal'],
-  ])('%s → %s', (texto, esperado) => expect(escopoDoTexto(texto)).toBe(esperado))
+  ])('%s → %s', (texto, esperado) => expect(sinalDeEscopo(texto)?.escopo ?? null).toBe(esperado))
 })
 
 describe('um gasto só', () => {
@@ -105,7 +105,7 @@ describe('vários gastos', () => {
 
 describe('sinais que só sugerem pessoal', () => {
   it.each([
-    '300 presente pra Bia', '120 de presentes', '90 numa surpresa', '50 é segredo', '200 aula particular',
+    '300 presente pra Bia', '120 de presentes', '90 numa surpresa', '50 é segredo', '50 jantar, ela não pode saber', '50 de flores não pode nem saber', '50 na loja, ninguém pode saber', '200 aula particular',
     '300 na loja, não conta pra ela', '300 na loja não fala pro Beto', '300 na loja, não mostra para o Beto',
     '300 na loja, não é pra contar nada pra ela',
     '300 no meu tênis', '80 roupa minha', '40 meu', '100 nos meus livros', '60 na minha academia no meu cartão',
@@ -150,5 +150,35 @@ describe('sinais sugeridos com vários gastos', () => {
     const r = separar(texto)
     expect(r).toHaveLength(2)
     expect(r.every(g => g[1] === 'pessoal' && g[2] === 'duvida')).toBe(true)
+  })
+})
+
+describe('gasto para o parceiro (Bia)', () => {
+  it.each([
+    '300 joia pra Bia', '300 joia para a Bia', '300 joia pra bia', '50 pro aniversário da Bia', '80 no curso da Bia', '45,90 no uber da Bia',
+  ])('pessoal com aviso: %s', texto => expect(separar(texto)).toEqual([[texto, 'pessoal', 'duvida']]))
+
+  it.each([
+    'Bia pagou 45,90 de uber', 'a Bia pagou 45,90 de uber', '45,90 de uber que a Bia pagou', '80 no mercado com a Bia',
+    '80 na loja da Bianca', '300 joia pra Beta',
+  ])('não muda: %s', texto => expect(separar(texto)).toEqual([[texto, 'casal']]))
+
+  it('"nosso" vence no mesmo gasto', () => {
+    expect(separar('300 no nosso jantar da Bia')).toEqual([['300 no nosso jantar da Bia', 'casal']])
+  })
+
+  it('com vários gastos', () => {
+    expect(separar('300 joia pra Bia e 80 no mercado')).toEqual([['300 joia pra Bia', 'pessoal', 'duvida'], ['80 no mercado', 'casal']])
+    // No fim, pode estar falando dos dois
+    expect(separar('80 de flores e 300 joia pra Bia').map(g => g[1])).toEqual(['pessoal', 'pessoal'])
+    expect(separar('80 no mercado e 300 na loja, a Bia não pode saber').map(g => g[1])).toEqual(['pessoal', 'pessoal'])
+    expect(separar('Bia pagou 80 no mercado e 60 de uber').map(g => g[1])).toEqual(['casal', 'casal'])
+  })
+
+  it('apelido com acento ou símbolo, e sem parceiro', () => {
+    expect(sinalDeEscopo('300 joia pra zé', 'Zé')).toEqual({ escopo: 'pessoal', duvida: true })
+    expect(sinalDeEscopo('300 joia pra J.', 'J.')).toEqual({ escopo: 'pessoal', duvida: true })
+    expect(sinalDeEscopo('300 joia pra Bia', null)).toBeNull()
+    expect(sinalDeEscopo('300 joia pra ', '')).toBeNull()
   })
 })

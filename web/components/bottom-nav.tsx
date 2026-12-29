@@ -4,7 +4,13 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useEffect } from 'react'
 
-const HomeIcon = () => (
+const ConversaIcon = () => (
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M21 11.5a8.4 8.4 0 0 1-12.2 7.5L3 21l2-5.8A8.4 8.4 0 1 1 21 11.5z"/>
+  </svg>
+)
+
+const PainelIcon = () => (
   <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
     <path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>
     <polyline points="9 22 9 12 15 12 15 22"/>
@@ -40,6 +46,7 @@ export function BottomNav() {
 
   // Pré-carrega todos os bundles de rota ao montar — elimina lentidão no 1º clique
   useEffect(() => {
+    router.prefetch('/')
     router.prefetch('/painel')
     router.prefetch('/gastos')
     router.prefetch('/resumo')
@@ -47,10 +54,11 @@ export function BottomNav() {
   }, [router])
 
   const tabs = [
-    { href: '/painel', label: 'Home',   Icon: HomeIcon   },
-    { href: '/gastos', label: 'Gastos', Icon: GastosIcon },
-    { href: '/resumo', label: 'Resumo', Icon: ResumoIcon },
-    { href: '/metas',  label: 'Metas',  Icon: MetasIcon  },
+    { href: '/',       label: 'Conversa', Icon: ConversaIcon },
+    { href: '/painel', label: 'Painel',   Icon: PainelIcon   },
+    { href: '/gastos', label: 'Gastos',   Icon: GastosIcon   },
+    { href: '/resumo', label: 'Resumo',   Icon: ResumoIcon   },
+    { href: '/metas',  label: 'Metas',    Icon: MetasIcon    },
   ]
 
   return (
@@ -64,12 +72,14 @@ export function BottomNav() {
     >
       <div className="flex h-[56px]">
         {tabs.map(tab => {
-          const isActive = pathname.startsWith(tab.href)
+          // "/" é começo de todas: a conversa só é a atual na própria tela
+          const isActive = tab.href === '/' ? pathname === '/' : pathname.startsWith(tab.href)
           return (
             <Link
               key={tab.href}
               href={tab.href}
-              className="flex-1 flex flex-col items-center justify-center gap-1 transition-colors"
+              aria-current={isActive ? 'page' : undefined}
+              className="min-w-0 flex-1 flex flex-col items-center justify-center gap-1 transition-colors"
               style={{
                 color: isActive ? 'var(--coral)' : 'var(--muted)',
                 textDecoration: 'none',

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import Link from 'next/link'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
-import { separarGastos, type Escopo } from '@/lib/captura/escopo'
+import { separarGastos, sinalDeEscopo, type Escopo } from '@/lib/captura/escopo'
+import { assumirCampo } from '@/lib/campo'
 import { camposPendentes } from '@/lib/captura/regra'
 import { divisaoDe, lerCartao, respostaDeValor, textoPrivacidade } from '@/lib/cartao'
 import { CHAVE_ESCOPO, CHAVE_TEMA, registrarAbertura, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
@@ -55,8 +56,12 @@ export function Conversa() {
     // Já há dono conhecido e ainda resta algo escrito antes disso: é dele
     if (eu) {
       for (const i of await filaLocal.listar(null)) {
-        await filaLocal.alterar(i.id, { usuario: eu })
-        lista.push({ ...i, usuario: eu })
+        // Só agora se sabe o apelido do outro: "joia pra Fulana" ainda não subiu
+        const sinal = i.versao === 0 && i.escopo === 'casal'
+          ? sinalDeEscopo(i.texto, dadosRef.current?.parceiro?.apelido) : null
+        const mudanca = { usuario: eu, ...(sinal?.escopo === 'pessoal' && sinal) }
+        await filaLocal.alterar(i.id, mudanca)
+        lista.push({ ...i, ...mudanca })
       }
     }
     setItens(lista)
@@ -151,6 +156,7 @@ export function Conversa() {
 
   useEffect(() => {
     setPronto(true)
+    assumirCampo(campo.current)
     try { if (localStorage.getItem(CHAVE_ESCOPO) === 'pessoal') setEscopo('pessoal') } catch {}
     // Só a abertura de verdade: voltar do Painel não conta
     const abriu = performance.getEntriesByType('navigation')[0]
@@ -159,9 +165,10 @@ export function Conversa() {
     }
     jaMediu = true
 
-    // ?modal=novo-gasto vem dos avisos; ?modal=captura já é esta tela
+    // ?modal=novo-gasto vem dos avisos; ?modal=captura é esta tela, com o campo pronto
     const url = new URL(window.location.href)
     const querFormulario = url.searchParams.get('modal') === 'novo-gasto'
+    if (url.searchParams.get('modal') === 'captura') campo.current?.focus()
     if (url.searchParams.has('modal')) {
       url.searchParams.delete('modal')
       window.history.replaceState(window.history.state, '', url)
@@ -244,7 +251,7 @@ export function Conversa() {
     }
 
     const grupo = crypto.randomUUID()
-    const gastos = separarGastos(texto, escopo, dadosRef.current?.categorias ?? [])
+    const gastos = separarGastos(texto, escopo, dadosRef.current?.categorias ?? [], dadosRef.current?.parceiro?.apelido)
     try {
       for (const [k, g] of Array.from(gastos.entries())) {
         await filaLocal.guardar(novoItem(

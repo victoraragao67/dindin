@@ -29,6 +29,8 @@ const PRESENTE = /\bpresentes?\b/
 const SEGREDO = new RegExp(
   '\\b(?:surpresas?|segredos?|particular(?:es)?)\\b'
   // "não conta pra ela", "não é pra falar nada pro Beto"
+  // "não pode saber", "ninguém pode nem saber"
+  + '|\\b(?:nao|ninguem)\\s+(?:\\w+\\s+){0,3}saber\\b'
   + '|\\bnao\\s+(?:\\w+\\s+){0,2}(?:cont|fal|mostr)(?:a|e|ar|em)\\s+(?:\\w+\\s+){0,2}?(?:pr[ao]s?|para|aos?|as?)\\b',
 )
 // "meu cartão", "minha parte" e "minha mãe" não dizem de quem é a compra
@@ -36,17 +38,25 @@ const NAO_E_COMPRA = '(?:bolso|cartao|cartoes|parte|vez|familia|pai|mae|irmao|ir
   + '|filh[oa]|net[oa]|sobrinh[oa]|marido|espos[oa]|mulher|noiv[oa]|namorad[oa]|padrasto|madrasta|entead[oa]|padrinho|madrinha|afilhad[oa])s?'
 const MEU = new RegExp(`\\b(?:meu|minha)s?\\b(?![ \\t]+${NAO_E_COMPRA}\\b)(?:[ \\t]+([a-z]+))?`)
 
-const sugerePessoal = (t: string) => PRESENTE.test(t) || SEGREDO.test(t) || MEU.test(t)
+/** "joia pra Bia", "aniversário da Bia". "Bia pagou 45" não tem o "pra" e fica de fora. */
+function praParceiro(apelido: string | null | undefined): RegExp | null {
+  const nome = normalizar(apelido ?? '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return nome ? new RegExp(`\\b(?:pr[ao]|para|d[aeo])\\s+(?:[ao]\\s+)?${nome}(?![a-z0-9])`) : null
+}
+
+const sugerePessoal = (t: string, parceiro: RegExp | null) =>
+  PRESENTE.test(t) || SEGREDO.test(t) || MEU.test(t) || !!parceiro?.test(t)
 
 /** O que UM gasto diz sobre o escopo: "só meu" > "nosso" > o que só sugere pessoal. */
-export function sinalDeEscopo(texto: string): { escopo: Escopo; duvida: boolean } | null {
+export function sinalDeEscopo(
+  texto: string,
+  apelidoParceiro?: string | null,
+): { escopo: Escopo; duvida: boolean } | null {
   const t = normalizar(texto)
   if (PESSOAL.test(t)) return { escopo: 'pessoal', duvida: false }
   if (CASAL.test(t)) return { escopo: 'casal', duvida: false }
-  return sugerePessoal(t) ? { escopo: 'pessoal', duvida: true } : null
+  return sugerePessoal(t, praParceiro(apelidoParceiro)) ? { escopo: 'pessoal', duvida: true } : null
 }
-
-export const escopoDoTexto = (texto: string): Escopo | null => sinalDeEscopo(texto)?.escopo ?? null
 
 const SEM_ASSUNTO = new Set((
   'e o a os as um uma no na nos nas de do da dos das em com por pra para pro mais tambem la aqui '
@@ -62,13 +72,14 @@ export function temAssunto(texto: string): boolean {
 }
 
 /**
- * Sinal pessoal que pode valer para a mensagem toda, e não só para este gasto.
+ * Sinais pessoais que podem valer para a mensagem toda, e não só para este gasto.
  * "presente" e "meu tênis" dizem o que foi comprado, então ficam no próprio gasto.
  */
-function sinalSolto(t: string): { inicio: number; fim: number; frase: boolean } | null {
-  const forte = t.match(PESSOAL), segredo = t.match(SEGREDO), meu = t.match(MEU)
-  const m = forte ?? segredo ?? (meu && (!meu[1] || SEM_ASSUNTO.has(meu[1])) ? meu : null)
-  return m && { inicio: m.index!, fim: m.index! + m[0].length, frase: m[0].startsWith('nao') }
+function sinaisSoltos(t: string, parceiro: RegExp | null): { inicio: number; fim: number; frase: boolean }[] {
+  const meu = t.match(MEU)
+  return [t.match(PESSOAL), t.match(SEGREDO), parceiro && t.match(parceiro), meu && (!meu[1] || SEM_ASSUNTO.has(meu[1])) ? meu : null]
+    .filter((m): m is RegExpMatchArray => !!m)
+    .map(m => ({ inicio: m.index!, fim: m.index! + m[0].length, frase: /^(?:nao|ninguem)/.test(m[0]) }))
 }
 
 type Trecho = { inicio: number; fim: number; texto: string; preco: boolean }
@@ -111,14 +122,20 @@ const PREFIXO = /^\s*((?:hoje|ontem|anteontem)\s+)?((?:[ao]\s+)?[a-zà-ÿ]+\s+pa
  * Só separa quando cada parte tem um valor e um assunto; senão devolve a
  * mensagem inteira. `seletor` vale para o que o texto não disser.
  */
-export function separarGastos(texto: string, seletor: Escopo, categorias: CategoriaCaptura[]): GastoSeparado[] {
+export function separarGastos(
+  texto: string,
+  seletor: Escopo,
+  categorias: CategoriaCaptura[],
+  apelidoParceiro?: string | null,
+): GastoSeparado[] {
+  const parceiro = praParceiro(apelidoParceiro)
   const inteiro = texto.trim()
   const lista = trechos(inteiro, categorias)
   const juntos = (): GastoSeparado[] => {
     const t = normalizar(inteiro)
-    const sinal = sinalDeEscopo(inteiro)
+    const sinal = sinalDeEscopo(inteiro, apelidoParceiro)
     // "80 no mercado nosso e 40 meu": o "nosso" é de um valor, não dos dois
-    const misturado = numerosDoTexto(inteiro).length > 1 && CASAL.test(t) && (PESSOAL.test(t) || sugerePessoal(t))
+    const misturado = numerosDoTexto(inteiro).length > 1 && CASAL.test(t) && (PESSOAL.test(t) || sugerePessoal(t, parceiro))
     const escopo = misturado ? 'pessoal' : sinal?.escopo ?? seletor
     const varios = lista.filter(x => numerosDoTexto(x.texto).length > 0).length > 1
     return [{
@@ -150,18 +167,17 @@ export function separarGastos(texto: string, seletor: Escopo, categorias: Catego
   }
   if (!partes.every(inteira)) return juntos()
 
-  const proprio = partes.map(sinalDeEscopo)
-  const pessoal = (t: Trecho) => PESSOAL.test(normalizar(t.texto)) || sugerePessoal(normalizar(t.texto))
+  const proprio = partes.map(p => sinalDeEscopo(p, apelidoParceiro))
+  const pessoal = (t: Trecho) => PESSOAL.test(normalizar(t.texto)) || sugerePessoal(normalizar(t.texto), parceiro)
   const ultimo = grupos.length - 1
   // "só meu" que pode estar falando da mensagem toda
   const falaDeTodos = grupos.some((g, i) => {
     if (g.antes.some(pessoal)) return true
     if (g.depois.some(t => pessoal(t) && !APONTA_UM.test(normalizar(t.texto)))) return true
     const t = normalizar(g.preco.texto)
-    const marca = sinalSolto(t)
-    if (!marca) return false
-    if (i === 0 && marca.inicio < t.search(/\d/)) return true
-    const noFim = i === ultimo && g.depois.length === 0 && (marca.frase || marca.fim === t.length)
+    const marcas = sinaisSoltos(t, parceiro)
+    if (i === 0 && marcas.some(m => m.inicio < t.search(/\d/))) return true
+    const noFim = i === ultimo && g.depois.length === 0 && marcas.some(m => m.frase || m.fim === t.length)
     return noFim && !APONTA_UM.test(t) && proprio.some((p, j) => j !== i && p === null)
   })
 
