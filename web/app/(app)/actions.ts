@@ -15,6 +15,7 @@ import { dataValidaOuHoje, somarDias } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { IGUAIS_PARA_OFERECER, iguaisSeguidas } from '@/lib/contas/agrupar'
 import { semTabela } from '@/lib/contas/pendentes'
+import { chaveLoja } from '@/lib/precos/lojas'
 import type { RespostaConfirmar } from '@/lib/contas/estado'
 import { todayBRTStr } from '@/lib/date'
 import type { LinhaLista } from '@/lib/mercado/lista'
@@ -528,7 +529,17 @@ export async function corrigirNotinha(id: string, input: Correcao): Promise<Acti
   }
   if (!data?.length) return { error: 'Esta notinha já foi resolvida.' }
 
-  // captura_itens não tem policy de escrita. Os novos entram antes de os antigos saírem.
+  if (!await trocarItens(id, itens)) return { error: 'Erro ao corrigir. Tente novamente.' }
+
+  revalidatePath('/painel')
+  return { data: { id } }
+}
+
+/**
+ * captura_itens não tem policy de escrita: quem chama já conferiu a captura pela
+ * sessão. Os novos entram antes de os antigos saírem.
+ */
+async function trocarItens(id: string, itens: Correcao['itens']): Promise<boolean> {
   const admin = createAdminClient()
   const antigos = await admin.from('captura_itens').select('id').eq('captura_id', id)
   const novos = antigos.error || itens.length === 0
@@ -540,12 +551,90 @@ export async function corrigirNotinha(id: string, input: Correcao): Promise<Acti
     falha = (await admin.from('captura_itens').delete().in('id', ids.slice(k, k + 100))).error
   }
   if (falha) {
-    console.error('[corrigirNotinha] itens:', falha.code)
-    return { error: 'Erro ao corrigir. Tente novamente.' }
+    console.error('[trocarItens]', falha.code)
+    return false
   }
+  return true
+}
 
-  revalidatePath('/painel')
+const AntigaSchema = CorrecaoSchema.extend({ id: z.string().uuid(), escopo: EscopoSchema })
+
+/**
+ * Notinha antiga, com a data já conferida pela pessoa: guarda só os preços.
+ * Não vira gasto. Repetir o pedido não muda nada.
+ */
+export async function arquivarNotinha(input: Correcao & { id: string; escopo: Escopo }): Promise<ActionResult> {
+  const parsed = AntigaSchema.safeParse(input)
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? 'Dados inválidos' }
+  const { id, escopo, itens, valor_centavos, data_compra } = parsed.data
+  const loja = parsed.data.loja || null
+  if (dataValidaOuHoje(data_compra, todayBRTStr()) !== data_compra) return { error: 'Use uma notinha do último ano, com a data certa.' }
+  if (!itens.length) return { error: 'Esta notinha está sem itens.' }
+
+  const FALHA = 'Não consegui guardar. Tente de novo.'
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+  const supabase = createClient()
+  const minha = () => supabase.from('capturas').select('status').eq('id', id).eq('criado_por', user.id).eq('tipo', 'foto').maybeSingle()
+  const [{ data: nota, error }, iguais] = await Promise.all([
+    minha(),
+    supabase.from('capturas').select('loja').eq('casal_id', casal.casalId).eq('escopo', escopo).neq('id', id)
+      .in('status', ['confirmada', 'arquivada']).eq('data_compra', data_compra).eq('valor_centavos', valor_centavos),
+  ])
+  if (error || iguais.error) {
+    console.error('[arquivarNotinha]', (error ?? iguais.error)!.code)
+    return { error: FALHA }
+  }
+  if (nota?.status === 'arquivada') return { data: { id } }
+  if (!nota || nota.status === 'confirmada') return { error: 'Esta notinha já foi resolvida.' }
+  // Lida duas vezes, ela contaria em dobro na cesta do mês
+  if (iguais.data.some(i => chaveLoja(i.loja ?? '') === chaveLoja(loja ?? ''))) return { error: 'Esta notinha já está guardada.' }
+
+  if (!await trocarItens(id, itens)) return { error: FALHA }
+  // A função só arquiva o que está pendente. Pessoal até lá: o outro não vê a passagem
+  const preparar = await supabase.from('capturas').update({
+    loja, valor_centavos, data_compra, texto_original: textoDaNotinha(loja), descricao: loja, escopo: 'pessoal', status: 'pendente', resolvido_em: null,
+  }).eq('id', id).eq('criado_por', user.id).in('status', ['descartada', 'pendente']).select('id')
+  const arquivar = preparar.error || !preparar.data.length ? null : await supabase.rpc('arquivar_notinha', { p_captura_id: id })
+  const partilhar = arquivar && !arquivar.error && escopo === 'casal'
+    ? await supabase.from('capturas').update({ escopo }).eq('id', id).eq('status', 'arquivada').select('id') : null
+  const falha = preparar.error ?? arquivar?.error ?? partilhar?.error
+  if (falha || !arquivar) {
+    if (falha) console.error('[arquivarNotinha]', falha.code)
+    // Volta ao começo: nada pendente, e tentar de novo refaz tudo
+    await supabase.from('capturas').update({ status: 'descartada', escopo: 'pessoal', resolvido_em: new Date().toISOString() })
+      .eq('id', id).eq('criado_por', user.id).in('status', ['pendente', 'arquivada'])
+    return { error: FALHA }
+  }
   return { data: { id } }
+}
+
+const LojasSchema = z.object({ de: z.string().trim().min(1).max(80), para: z.string().trim().min(1).max(80), escopo: EscopoSchema })
+
+/** A pessoa disse que duas lojas são a mesma: as notinhas da primeira passam a usar o nome da segunda. */
+export async function unirLojas(input: { de: string; para: string; escopo: Escopo }): Promise<ActionResult> {
+  const parsed = LojasSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Dados inválidos' }
+  const { de, para, escopo } = parsed.data
+  const [user, casal] = await Promise.all([getUser(), getCasal()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  const supabase = createClient()
+  let q = supabase.from('capturas').select('loja').eq('casal_id', casal.casalId).eq('escopo', escopo)
+    .in('status', ['confirmada', 'arquivada']).not('loja', 'is', null)
+  if (escopo === 'pessoal') q = q.eq('criado_por', user.id)
+  const { data, error } = await q
+  // Todas as grafias da mesma loja
+  const nomes = Array.from(new Set((data ?? []).map(c => c.loja as string))).filter(l => chaveLoja(l) === chaveLoja(de))
+  let u = supabase.from('capturas').update({ loja: para }).eq('casal_id', casal.casalId).eq('escopo', escopo)
+    .in('status', ['confirmada', 'arquivada']).in('loja', nomes)
+  if (escopo === 'pessoal') u = u.eq('criado_por', user.id)
+  const falha = error ?? (nomes.length ? (await u).error : null)
+  if (falha) {
+    console.error('[unirLojas]', falha.code)
+    return { error: 'Não consegui juntar as lojas. Tente de novo.' }
+  }
+  return { data: { id: para } }
 }
 
 export type OpcoesConfirmar = {

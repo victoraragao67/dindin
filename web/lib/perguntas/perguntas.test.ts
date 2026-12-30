@@ -13,7 +13,7 @@ const categorias = [
   { id: 1, nome: 'Mercado', aliases: ['super'] }, { id: 2, nome: 'Restaurante', aliases: ['ifood'] }, { id: 6, nome: 'Transporte', aliases: ['uber', '99'] },
 ]
 const curta = (c: Consulta | null) => !c ? null : c.funcao === 'fora' ? `fora ${c.motivo}`
-  : [c.funcao, 'mes' in c && c.mes.slice(0, 7), 'n' in c && `${c.n} ${c.escopo}`, 'categoria_id' in c && c.categoria_id].filter(Boolean).join(' ')
+  : [c.funcao, 'mes' in c && c.mes.slice(0, 7), 'n' in c && `${c.n} ${c.escopo}`, 'categoria_id' in c && c.categoria_id, 'nome' in c && c.nome].filter(Boolean).join(' ')
 const regra = (texto: string) => curta(perguntaPorRegra({ texto, hoje: HOJE, categorias, parceiro: 'Beto' }))
 
 describe('regras: da pergunta para a função', () => {
@@ -29,6 +29,10 @@ describe('regras: da pergunta para a função', () => {
     ['onde gastamos mais?', 'casal_mes 2026-12'], ['quanto eu e o Beto gastamos', 'casal_mes 2026-12'],
     ['O que compramos mais este mês?', 'itens_mercado 2026-12'], ['o que mais pesou no mercado este mês?', 'itens_mercado 2026-12'],
     ['quais itens compramos em outubro?', 'itens_mercado 2026-10'],
+    ['quanto estava o café?', 'preco_item café'], ['Quanto custa o Leite integral hoje?', 'preco_item Leite integral'], ['qual o preço da ração?', 'preco_item ração'],
+    ['preço do café', 'preco_item café'], ['o café subiu?', 'preco_item café'], ['a carne ficou mais cara?', 'preco_item carne'], ['quanto tá o quilo do patinho no mercado?', 'preco_item patinho'],
+    ['quanto estava o pão da última vez?', 'preco_item pão'],
+    ['os preços subiram?', 'cesta_mes'], ['o mercado ficou mais caro?', 'cesta_mes'], ['quanto está a cesta?', 'cesta_mes'], ['quanto subiu a cesta?', 'cesta_mes'],
     ['meus últimos gastos', 'ultimos 5 meus'], ['últimos 10 gastos', 'ultimos 10 todos'], ['meus últimos três gastos pessoais', 'ultimos 3 pessoal'],
     ['nossos últimos gastos em mercado', 'ultimos 5 casal 1'], ['qual foi meu último gasto?', 'ultimos 1 meus'], ['últimos 500 gastos', 'ultimos 20 todos'],
   ])('%s → %s', (t, r) => expect(regra(t)).toBe(r))
@@ -40,7 +44,7 @@ describe('regras: da pergunta para a função', () => {
     ['posso gastar 200?', 'fora assunto'], ['devo comprar um carro?', 'fora assunto'],
   ])('não responde outra coisa no lugar: %s', (t, r) => expect(regra(t)).toBe(r))
 
-  it.each(['quanto gastei em padel?', 'em padel, quanto eu gastei?', 'quanto estava o café?', 'quanto devo gastar em mercado?', 'quem gastou mais?', 'qual o saldo da conta do banco?', 'o que falta na lista?'])(
+  it.each(['quanto gastei em padel?', 'em padel, quanto eu gastei?', 'quanto está a conta de luz?', 'o aluguel subiu?', 'quanto devo gastar em mercado?', 'quem gastou mais?', 'qual o saldo da conta do banco?', 'o que falta na lista?'])(
     'as regras não sabem: %s', t => expect(regra(t)).toBeNull())
 })
 
@@ -73,6 +77,10 @@ describe('IA só escolhe, e só quando precisa', () => {
     ['nossa despesa', { funcao: 'apagar_tudo' }, 'fora assunto'],
     ['nossa despesa', { funcao: 'casal_mes', total: 100 }, 'casal_mes 2026-12'],
     ['nossa despesa', null, 'fora assunto'],
+    ['me diz o valor da picanha', { funcao: 'preco_item', item: 'Picanha' }, 'preco_item Picanha'],
+    ['me diz o valor da picanha', { funcao: 'preco_item', item: 'alcatra' }, 'fora assunto'],
+    ['me diz o valor da picanha', { funcao: 'preco_item' }, 'fora assunto'],
+    ['a inflação aqui de casa', { funcao: 'cesta_mes' }, 'cesta_mes'],
   ])('%s, %j → %s', async (t, r, esperado) => {
     ia.gerarJson.mockResolvedValue(r)
     expect(await escolher(t)).toBe(esperado)

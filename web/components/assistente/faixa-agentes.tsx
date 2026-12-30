@@ -10,7 +10,7 @@ export function FaixaAgentes({ atual, onTrocar }: { atual: AgenteId; onTrocar: (
           type="button"
           aria-pressed={a.id === atual}
           onClick={() => onTrocar(a.id)}
-          className="min-h-[44px] shrink-0 rounded-full border px-4 text-[13px] font-semibold transition-opacity active:opacity-70"
+          className="min-h-[44px] flex-auto shrink-0 rounded-full border px-2.5 text-[13px] font-semibold transition-opacity active:opacity-70"
           style={a.id === atual
             ? { background: a.cor, borderColor: a.cor, color: '#fff' }
             : { background: 'var(--card)', borderColor: 'var(--border)' }}

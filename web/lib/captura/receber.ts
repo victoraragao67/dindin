@@ -34,6 +34,16 @@ export type RespostaArquivo =
   /** Não era gasto (item da lista, pergunta): a conversa resolve com o texto */
   | { fala: string }
 
+/** Notinha antiga lida: nada aparece em lugar nenhum até a pessoa conferir a data */
+export type NotaAntiga = {
+  id: string
+  loja: string | null
+  /** null = não estava legível, ou não é do último ano */
+  data: string | null
+  valor_centavos: number
+  itens: ItemNota[]
+}
+
 export type Envio = {
   db: ReturnType<typeof createClient>
   id: string
@@ -44,6 +54,7 @@ export type Envio = {
   respondendo: Campo[] | null
   /** Aba aberta ao gravar. Ausente em versão anterior do app: tudo é gasto */
   agente: AgenteId | null
+  antiga: boolean
   arquivo: Arquivo
   ctx: ContextoCaptura
   /** Hora da reserva: os gastos do mesmo envio repetem, para contar como um */
@@ -59,7 +70,8 @@ const Campos = z.object({
   escopo: z.enum(['casal', 'pessoal']),
   // '1' = versão anterior do app, que só perguntava o valor
   respondendo: z.string().max(60).optional(),
-  agente: z.enum(['dindin', 'contas', 'mercado']).optional(),
+  agente: z.enum(['dindin', 'contas', 'mercado', 'precos']).optional(),
+  antiga: z.literal('1').optional(),
 })
 
 /** Texto da linha enquanto o arquivo não foi lido */
@@ -85,10 +97,10 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   if (Number(request.headers.get('content-length') ?? 0) > LIMITE_BYTES[tipo] + 10_000) return recusar(413, grande)
 
   const form = await request.formData().catch(() => null)
-  const campos = Campos.safeParse(Object.fromEntries(['id', 'usuario', 'data', 'escopo', 'respondendo', 'agente'].map(k => [k, form?.get(k) ?? undefined])))
+  const campos = Campos.safeParse(Object.fromEntries(['id', 'usuario', 'data', 'escopo', 'respondendo', 'agente', 'antiga'].map(k => [k, form?.get(k) ?? undefined])))
   const bruto = form?.get('arquivo')
   if (!campos.success || !bruto || typeof bruto === 'string') return recusar(422, 'Pedido inválido.')
-  const { id, usuario, data, escopo, respondendo, agente } = campos.data
+  const { id, usuario, data, escopo, respondendo, agente, antiga } = campos.data
   if (usuario !== user.id) return recusar(409, 'Outra conta.')
 
   if (bruto.size > LIMITE_BYTES[tipo]) return recusar(413, grande)
@@ -114,6 +126,7 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   const linhas = antes.data as unknown as LinhaLida[]
   const principal = linhas.find(l => l.id === id)
   if (principal && principal.texto_original !== RESERVA) {
+    if (antiga) return Response.json(notaAntiga(principal, hoje))
     const gastos = linhas.filter(l => l.status === 'pendente')
       .sort((a, b) => partesDe(id).indexOf(a.id) - partesDe(id).indexOf(b.id))
       .map(l => gastoDaLinha(l, ctx.parceiro?.apelido))
@@ -141,7 +154,7 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
   }
 
   return {
-    db, id, casalId: casal.casalId, usuario: user.id, escopo, 
+    db, id, casalId: casal.casalId, usuario: user.id, escopo, antiga: !!antiga,
     respondendo: !respondendo ? null : respondendo === '1' ? ['valor'] : CAMPOS.filter(c => respondendo.split(',').includes(c)), agente: agente ?? null,
     arquivo: { mime, base64: bytes.toString('base64') }, ctx,
     criadoEm: principal?.created_at ?? reserva.data.created_at,
@@ -160,6 +173,26 @@ function gastoDaLinha(l: LinhaLida, apelido?: string): GastoDoArquivo {
     sugestao: { valor_centavos, categoria_id, pagador_id, data_compra, descricao, interpretado_por },
     loja: l.loja, itens: l.captura_itens ?? [],
   }
+}
+
+/** Sem data legível a leitura grava hoje, e uma notinha antiga não é de hoje: a pessoa informa. */
+const notaAntiga = (l: Pick<LinhaLida, 'id' | 'loja' | 'data_compra' | 'valor_centavos' | 'captura_itens'>, hoje: string): NotaAntiga => ({
+  id: l.id, loja: l.loja, data: l.data_compra === hoje ? null : l.data_compra, valor_centavos: l.valor_centavos ?? 0, itens: l.captura_itens ?? [],
+})
+
+/**
+ * Guarda o que foi lido sem tirar a linha de descartada e pessoal: se a pessoa
+ * desistir na conferência, não sobra gasto pendente para ninguém.
+ */
+export async function guardarAntiga(envio: Envio, lida: Omit<GastoDoArquivo, 'id' | 'escopo' | 'duvida'>): Promise<NotaAntiga | null> {
+  const { data, error } = await envio.db.from('capturas')
+    .update({ ...lida.sugestao, texto_original: lida.texto, loja: lida.loja })
+    .eq('id', envio.id).eq('criado_por', envio.usuario).eq('texto_original', RESERVA).select('id')
+  if (error || !data?.length) {
+    console.error('[arquivo] antiga:', error?.code ?? 'linha não encontrada')
+    return null
+  }
+  return notaAntiga({ id: envio.id, loja: lida.loja, ...lida.sugestao, captura_itens: lida.itens }, envio.ctx.hoje)
 }
 
 const partesDe = (id: string) => Array.from({ length: MAX_GASTOS }, (_, k) => (k === 0 ? id : idDaParte(id, k)))

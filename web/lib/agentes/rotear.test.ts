@@ -93,6 +93,7 @@ describe('rotear', () => {
 it('a aba sai do endereço; o que não existe é a conversa', () => {
   expect(agenteDaBusca('?agente=mercado')).toBe('mercado')
   expect(agenteDaBusca('?agente=contas')).toBe('contas')
-  expect(agenteDaBusca('?agente=precos')).toBe('dindin')
+  expect(agenteDaBusca('?agente=precos')).toBe('precos')
+  expect(agenteDaBusca('?agente=outro')).toBe('dindin')
   expect(agenteDaBusca('')).toBe('dindin')
 })

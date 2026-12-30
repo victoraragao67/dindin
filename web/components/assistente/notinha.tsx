@@ -8,7 +8,7 @@ import { formatDate, todayBRTStr } from '@/lib/date'
 import type { Ajuste, ItemFila } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
 import {
-  centavosDe, conferirSoma, GRUPOS, MAX_ITENS, paraCampo, porGrupo, quantidadeDe, textoQuantidade, UNIDADES, type Correcao,
+  centavosDe, conferirSoma, GRUPOS, MAX_ITENS, naUnidadeBase, paraCampo, porGrupo, quantidadeDe, textoQuantidade, UNIDADES, type Correcao,
 } from '@/lib/notinha'
 import { chamar } from '@/lib/fila-local'
 import { normalizar } from '@/lib/captura/texto'
@@ -168,6 +168,9 @@ export function Notinha({ item, dados, onFechar, onConfirmar, onAjustar, onCorri
 
 function Variou({ v }: { v: Variacao | undefined }) {
   if (!v) return null
+  if (v.conferir) {
+    return <span className="block text-sm font-semibold">Confira: o preço mudou mais de 3 vezes desde a última compra.</span>
+  }
   const por = v.unidade === 'un' ? '' : v.unidade === 'l' ? ' por litro' : ` por ${v.unidade}`
   return (
     <span className="block text-sm" style={{ color: v.centavos > 0 ? 'var(--erro)' : 'var(--ok)' }}>
@@ -185,7 +188,7 @@ const Rodape = ({ children }: { children: React.ReactNode }) => (
 
 type Linha = { chave: number; original: string; nome: string; grupo: string; quantidade: string; unidade: string; valor: string }
 
-function Correcoes({ inicial, onSalvar }: { inicial: Correcao; onSalvar: (c: Correcao) => Promise<string | null> }) {
+export function Correcoes({ inicial, onSalvar }: { inicial: Correcao; onSalvar: (c: Correcao) => Promise<string | null> }) {
   const proxima = useRef(inicial.itens.length)
   const [loja, setLoja]   = useState(inicial.loja ?? '')
   const [total, setTotal] = useState(paraCampo(inicial.valor_centavos))
@@ -213,7 +216,7 @@ function Correcoes({ inicial, onSalvar }: { inicial: Correcao; onSalvar: (c: Cor
     if (ruim) return setErro(ruim.nome_padrao ? `Confira a quantidade e o valor de ${ruim.nome_padrao}.` : 'Há um item sem nome.')
     setSalvando(true)
     setErro(null)
-    const falha = await onSalvar({ loja: loja.trim() || null, valor_centavos: totalLido, data_compra: data, itens })
+    const falha = await onSalvar({ loja: loja.trim() || null, valor_centavos: totalLido, data_compra: data, itens: itens.map(naUnidadeBase) })
     if (falha) { setErro(falha); setSalvando(false) }
   }
 

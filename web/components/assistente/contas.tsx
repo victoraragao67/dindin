@@ -1,7 +1,6 @@
 'use client'
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import Link from 'next/link'
 import type { AgenteId } from '@/lib/agentes/registro'
 import { CHAVE_ASSINATURAS, type DadosCasca } from '@/lib/casca'
 import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
@@ -135,7 +134,7 @@ export function Contas({ dados, quem, rascunho, onRascunho }: Props) {
       {erro && <Erro>{erro}</Erro>}
       <div className="flex flex-wrap items-center gap-x-5">
         {rascunho === null && <Texto onClick={() => onRascunho('')}>Cadastrar uma conta</Texto>}
-        <Link href="/recorrentes" prefetch={false} className="flex min-h-[44px] items-center text-[15px] underline transition-opacity active:opacity-70">Ver todas</Link>
+        <a href="/recorrentes" className="flex min-h-[44px] items-center text-[15px] underline transition-opacity active:opacity-70">Ver todas</a>
       </div>
     </main>
   )

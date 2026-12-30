@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, carregarRacha, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas, type ModuloRacha } from '@/lib/agentes/registro'
+import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, carregarPrecos, carregarRacha, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas, type ModuloPrecos, type ModuloRacha } from '@/lib/agentes/registro'
 import { rotear } from '@/lib/agentes/rotear'
 import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
@@ -80,6 +80,7 @@ export function Conversa() {
   const [agente, setAgente] = useState<AgenteId>('dindin')
   const [mercado, setMercado] = useState<ModuloMercado | null>(null)
   const [contas, setContas] = useState<ModuloContas | null>(null)
+  const [precos, setPrecos] = useState<ModuloPrecos | null>(null)
   const [perguntas, setPerguntas] = useState<ModuloPerguntas | null>(null)
   const [racha, setRacha] = useState<ModuloRacha | null>(null)
   const [fala, setFala] = useState<{ Tela: typeof TelaFala } | null>(null)
@@ -219,6 +220,9 @@ export function Conversa() {
     setFalas(l => l.filter(f => f.agente === 'dindin'))
     if (id === 'mercado') {
       carregarMercado().then(setMercado).catch(() => setAviso('Não consegui abrir a lista. Tente de novo com internet.'))
+    }
+    if (id === 'precos') {
+      carregarPrecos().then(setPrecos).catch(() => setAviso('Não consegui abrir os preços. Tente de novo com internet.'))
     }
     if (id === 'contas') {
       carregarContas().then(setContas).catch(() => setAviso('Não consegui abrir as contas. Tente de novo com internet.'))
@@ -540,7 +544,7 @@ export function Conversa() {
     const d = dadosRef.current
     // Conta nova na tela: "dia 5" e "mercado" são dela
     if (aba === 'contas' && rascunho !== null && contas?.responderRascunho(texto)) return limpar()
-    if (d?.contas?.length && aba !== 'mercado') {
+    if (d?.contas?.length && (aba === 'dindin' || aba === 'contas')) {
       const resposta = await carregarContas().then(m => m.responderConta(texto, d, aba, quem(d.eu.id))).catch(() => false as const)
       if (resposta !== false) {
         limpar()
@@ -790,6 +794,13 @@ export function Conversa() {
           {dados && contas
             ? <contas.Contas dados={dados} quem={quem(dados.eu.id)} rascunho={rascunho} onRascunho={setRascunho} />
             : <main className="flex-1 px-5 pt-1 text-base" style={{ color: 'var(--muted)' }}>{!aviso && 'Abrindo as contas…'}</main>}
+          {respostas}
+        </>
+      ) : agente === 'precos' ? (
+        <>
+          {dados && precos
+            ? <precos.Precos dados={dados} />
+            : <main className="flex-1 px-5 pt-1 text-base" style={{ color: 'var(--muted)' }}>{!aviso && 'Abrindo os preços…'}</main>}
           {respostas}
         </>
       ) : (

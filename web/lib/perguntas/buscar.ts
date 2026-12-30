@@ -3,6 +3,9 @@ import type { ItemNota } from '../notinha'
 import { semTabela } from '../contas/pendentes'
 import { proporcional } from '../racha/dividir'
 import { lerAReceber } from '../racha/ler'
+import { cestaDoMes } from '../precos/cesta'
+import { lerPrecos } from '../precos/ler'
+import { acharPreco } from '../precos/resumo'
 import { calcularSaldo } from '../saldo'
 import { compararPrecos, porCategoria, porGrupoDoMes, porItem, sugerirTeto } from './calcular'
 import { somarMeses } from './entender'
@@ -46,17 +49,18 @@ export async function buscarSaldo(db: Db): Promise<Extract<RespostaPergunta, { t
 }
 
 /** Só capturas com itens: os de uma foto podem ter sido juntados a um gasto digitado */
-const COLUNAS_NOTA = 'id, data_compra, captura_itens!inner(nome_padrao, grupo, quantidade, unidade, valor_centavos)'
+const COLUNAS_NOTA = 'id, status, data_compra, captura_itens!inner(nome_padrao, grupo, quantidade, unidade, valor_centavos)'
 type GastoDaNota = { id: string; cancelado: boolean; categoria_id: number; valor_total_centavos: number }
 type Nota = {
   id: string
+  status: string
   data_compra: string
   captura_itens: Pick<ItemNota, 'nome_padrao' | 'grupo' | 'quantidade' | 'unidade' | 'valor_centavos'>[]
   expenses?: GastoDaNota | GastoDaNota[] | null
   gastos_pessoais?: { cancelado: boolean } | { cancelado: boolean }[] | null
 }
-/** Notinha desfeita continua confirmada: o que diz se ela vale é o gasto */
-const vale = (n: Nota) => n.captura_itens.length > 0 && !(um(n.expenses ?? n.gastos_pessoais ?? null)?.cancelado ?? true)
+/** Notinha desfeita continua confirmada: o que diz se ela vale é o gasto. A arquivada só tem preços. */
+const vale = (n: Nota) => n.captura_itens.length > 0 && (n.status === 'arquivada' || !(um(n.expenses ?? n.gastos_pessoais ?? null)?.cancelado ?? true))
 const itensDe = (n: Nota) => n.captura_itens.map(i => ({ ...i, quantidade: Number(i.quantidade) }))
 
 /** Rachas destes gastos. null = a 056 ainda não foi aplicada */
@@ -174,6 +178,22 @@ export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaP
     return rachas ? { tipo: 'a_receber', rachas } : { tipo: 'fora', motivo: 'assunto' }
   }
 
+  if (c.funcao === 'cesta_mes') {
+    const linhas = await lerPrecos(q, 'casal')
+    return linhas ? { tipo: 'cesta', cesta: cestaDoMes(linhas, q.hoje).cesta } : { tipo: 'fora', motivo: 'assunto' }
+  }
+  if (c.funcao === 'preco_item') {
+    const [casal, meus] = await Promise.all([lerPrecos(q, 'casal'), lerPrecos(q, 'pessoal')])
+    if (!casal || !meus) return { tipo: 'fora', motivo: 'assunto' }
+    return {
+      tipo: 'preco', nome: c.nome,
+      achados: [
+        ...acharPreco(c.nome, casal).map(a => ({ ...a, escopo: 'casal' as const })),
+        ...acharPreco(c.nome, meus).map(a => ({ ...a, escopo: 'pessoal' as const })),
+      ],
+    }
+  }
+
   // Inclui as desativadas: elas ainda podem ter gasto no mês
   const categorias = dadosDe(await q.db.from('categories').select('id, nome, emoji').eq('casal_id', q.casalId))
   const categoria = categorias.find(x => x.id === c.categoria_id)?.nome ?? null
@@ -205,7 +225,7 @@ export async function variacoes({ db, casalId }: Quem, capturaId: string): Promi
   const gasto = nota.escopo === 'casal' ? 'expenses(cancelado, categoria_id)' : 'gastos_pessoais(cancelado)'
   // As pessoais do outro a RLS já não entrega
   const antes = dadosDe(await db.from('capturas').select(`${COLUNAS_NOTA}, ${gasto}`)
-    .eq('casal_id', casalId).eq('escopo', nota.escopo).eq('status', 'confirmada')
+    .eq('casal_id', casalId).eq('escopo', nota.escopo).in('status', ['confirmada', 'arquivada'])
     .neq('id', capturaId).lte('data_compra', nota.data_compra)
     .order('data_compra', { ascending: false }).order('created_at', { ascending: false }).limit(NOTAS_ANTERIORES)) as unknown as Nota[]
   return compararPrecos(itensDe(nota), antes.filter(vale).map(itensDe))
