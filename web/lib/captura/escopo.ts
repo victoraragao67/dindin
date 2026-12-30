@@ -39,9 +39,8 @@ const SEGREDO = new RegExp(
   + '|\\bnao\\s+(?:\\w+\\s+){0,2}(?:cont|fal|mostr)(?:a|e|ar|em)\\s+(?:\\w+\\s+){0,2}?(?:pr[ao]s?|para|aos?|as?)\\b',
 )
 // "meu cartão", "minha parte" e "minha mãe" não dizem de quem é a compra
-const NAO_E_COMPRA = '(?:bolso|cartao|cartoes|parte|vez|familia|pai|mae|irmao|irma|avo|tio|tia|prim[oa]|sogr[oa]|cunhad[oa]|genro|nora'
-  + '|filh[oa]|net[oa]|sobrinh[oa]|marido|espos[oa]|mulher|noiv[oa]|namorad[oa]|padrasto|madrasta|entead[oa]|padrinho|madrinha|afilhad[oa])s?'
-const MEU = new RegExp(`\\b(?:meu|minha)s?\\b(?![ \\t]+${NAO_E_COMPRA}\\b)(?:[ \\t]+([a-z]+))?`)
+// Literal de propósito: o build estraga o \\b de um new RegExp(`...`) montado com constante
+const MEU = /\b(?:meu|minha)s?\b(?![ \t]+(?:bolso|cartao|cartoes|parte|vez|familia|pai|mae|irmao|irma|avo|tio|tia|prim[oa]|sogr[oa]|cunhad[oa]|genro|nora|filh[oa]|net[oa]|sobrinh[oa]|marido|espos[oa]|mulher|noiv[oa]|namorad[oa]|padrasto|madrasta|entead[oa]|padrinho|madrinha|afilhad[oa])s?\b)(?:[ \t]+([a-z]+))?/
 
 /** "joia pra Bia", "aniversário da Bia". "Bia pagou 45" não tem o "pra" e fica de fora. */
 function praParceiro(apelido: string | null | undefined): RegExp | null {

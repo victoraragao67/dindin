@@ -1,7 +1,7 @@
 import { SEM_ASSUNTO } from '../captura/escopo'
 import { normalizar } from '../captura/texto'
 import { MAX_AMIGOS, TITULO_PADRAO } from './dividir'
-import { NUMERO, VERBO } from './mencao'
+import { VERBO } from './mencao'
 
 /** Quantos amigos, quais nomes e que título a mensagem sugere. Sem IA. */
 
@@ -50,7 +50,7 @@ export function lerRacha(texto: string, parceiro: string | null): RachaLido {
   const composto = texto.normalize('NFC')
   const t = normalizar(composto)
   const nomes = nomesDe(composto, parceiro)
-  const n = t.match(new RegExp(`\\b(${NUMERO})\\s+(?:outr[oa]s?\\s+)?(?:amig[oa]s?|pessoas)\\b`))?.[1]
+  const n = t.match(/\b(\d{1,2}|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+(?:outr[oa]s?\s+)?(?:amig[oa]s?|pessoas)\b/)?.[1]
   const citados = n ? PALAVRAS[n] ?? Number(n) : /\b(?:com|e|mais)\s+(?:(?:[ao]|meu|minha)\s+)?amig[oa]\b/.test(t) ? 1 : 0
   const amigos = Math.min(citados + nomes.length, MAX_AMIGOS)
   return {
