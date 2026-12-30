@@ -102,6 +102,18 @@ export function correcaoDita(texto: string, ctx: Contexto, hoje: string): Respos
   return respostaDoCartao(['valor', 'categoria', 'pagador', 'data'], resto, ctx, hoje)
 }
 
+const SIM_MAS = /^(?:(?:sim|certo|ok|okay|isso|beleza|blz|pode ser|mas|so que)[\s,.:!]+)+/
+
+/**
+ * "Sim, foi 45", "pode ser 60", "certo, mas foi ontem": corrige o gasto que
+ * espera. "Ok, 30 no restaurante" tem valor e lugar: é um gasto novo.
+ */
+export function simMas(texto: string, ctx: Contexto, hoje: string): RespostaCampo | null {
+  const t = normalizar(texto).trim()
+  const resto = t.replace(SIM_MAS, '')
+  return resto === t || !resto ? null : correcaoDita(`errei ${resto}`, ctx, hoje)
+}
+
 /** As que o casal mais usa primeiro; as outras na ordem de sempre. */
 export function provaveis<C extends { id: number }>(categorias: C[], usadas: number[] = []): C[] {
   const peso = (c: C) => (usadas.includes(c.id) ? usadas.indexOf(c.id) : usadas.length)

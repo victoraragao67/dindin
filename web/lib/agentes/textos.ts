@@ -14,6 +14,10 @@ export function apresentacao(id: PersonaId, casal: boolean): Apresentacao {
     texto: `Sou a Xepa. Cuido da lista de compras, leio a notinha e guardo quanto ${casal ? 'vocês pagaram' : 'você pagou'} em cada coisa.`,
     exemplos: ['Acabou o café', 'O que falta comprar?'],
   }
+  if (id === 'juizo') return {
+    texto: `Sou o Juízo. Antes de comprar, me pergunta se dá. Eu olho os números, e quem decide ${casal ? 'são vocês' : 'é você'}.`,
+    exemplos: ['Dá para gastar 200 em restaurante?', 'Como fechou o mês?'],
+  }
   return {
     texto: `Sou o DinDin. Anoto os ${casal ? 'gastos de vocês, faço as contas e digo quem deve para quem' : 'seus gastos e faço as contas'}. Manda por texto, áudio ou foto.`,
     exemplos: [casal ? 'Quanto a gente se deve?' : 'Quanto eu gastei este mês?', 'Meus últimos gastos'],

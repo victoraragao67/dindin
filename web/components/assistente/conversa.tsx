@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { agente as dadosDo, agenteDaBusca, carregarContas, carregarHistorico, carregarMercado, carregarPerguntas, carregarPrecos, carregarRacha, type AgenteId, type ModuloContas, type ModuloHistorico, type ModuloMercado, type ModuloPerguntas, type ModuloPrecos, type ModuloRacha, type PersonaId } from '@/lib/agentes/registro'
 import { quemSeApresenta } from '@/lib/agentes/apresentar'
-import { confirmaDito, impede, papoEsperando, qualVale, semBotao, type Esperando } from '@/lib/agentes/confirmar'
+import { confirmaDito, descarteDito, impede, negaDito, papoEsperando, qualVale, semBotao, type Esperando } from '@/lib/agentes/confirmar'
 import { rotear } from '@/lib/agentes/rotear'
 import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
@@ -16,7 +16,7 @@ import { normalizar, numerosDoTexto } from '@/lib/captura/texto'
 import { mencionaRacha } from '@/lib/racha/mencao'
 import { camposPendentes } from '@/lib/captura/regra'
 import { divisaoDe, lerCartao, textoPrivacidade, type Campo } from '@/lib/cartao'
-import { correcaoDita, respostaDoCartao } from '@/lib/captura/resposta'
+import { correcaoDita, respostaDoCartao, simMas } from '@/lib/captura/resposta'
 import { CHAVE_CONVERSA, CHAVE_ESCOPO, CHAVE_TEMA, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
@@ -455,6 +455,10 @@ export function Conversa() {
   /** "E restaurante", logo depois de uma resposta */
   const continua = (texto: string) => !!perguntas && !!dadosRef.current && perguntas.continuaAssunto(texto, dadosRef.current, assunto.current)
 
+  /** "E por 300?", só logo depois de o Juízo responder */
+  const refaz = (texto: string) => !!perguntas && !!dadosRef.current && linha[linha.length - 1]?.fala?.tipo === 'pergunta'
+    && perguntas.refazConta(texto, dadosRef.current, assunto.current)
+
   /** Áudio ou foto. O arquivo fica na memória até ser lido ou descartado. */
   async function mandarArquivo(e: EnvioLocal) {
     noFim.current = true
@@ -619,6 +623,43 @@ export function Conversa() {
     botao!.click()
   }
 
+  /**
+   * Há gasto esperando: "não" pergunta se descarta, "certo" registra e "sim, foi
+   * 45" corrige. false = a mensagem é outra coisa.
+   */
+  async function aoGasto(texto: string, alvo?: string | null): Promise<boolean> {
+    const d = dadosRef.current
+    const ultima = linha[linha.length - 1]?.fala
+    const todos = esperando.current
+    const pergunta = ultima?.tipo === 'descartar' && !ultima.resumo && todos.some(e => e.id === ultima.alvo) ? ultima : null
+    const descartar = pergunta && descarteDito(texto)
+    if (pergunta && descartar !== null) {
+      limpar()
+      await descarte(pergunta, descartar)
+      return true
+    }
+    if (confirmaDito(texto)) { confirmar(texto, alvo); return true }
+    const nega = negaDito(texto)
+    const r = nega || !d ? null : simMas(texto, d, todayBRTStr())
+    if (!nega && !r) return false
+    limpar()
+    // "Ponho mesmo assim?" foi perguntado depois do gasto
+    if (nega && ultima?.tipo === 'privada') { setFalas(l => l.filter(f => f !== ultima)); return true }
+    const um = nega && todos.length > 1 ? null : todos.find(e => e.id === (alvo ?? (ultimo?.feito || ultimo?.decisao ? null : ultimo?.id))) ?? (todos.length === 1 && alvo === undefined ? todos[0] : null)
+    if (!um || um.parecida) {
+      dizer('dindin', { tipo: 'espera', texto, resumo: um ? impede([um])! : qualVale(todos.length, nega), quem: 'dindin' })
+    } else if (r) {
+      await ajustar([...itens, ...doServidor].find(i => i.id === um.id)!, { ajuste: r.ajuste, ...r.sinal })
+    } else dizer('dindin', { tipo: 'descartar', texto, alvo: um.id })
+    return true
+  }
+
+  async function descarte(f: Fala, sim: boolean) {
+    const item = [...itens, ...doServidor].find(i => i.id === f.alvo)
+    if (sim && item && !await decidir(item, { decisao: { tipo: 'descartar' } })) return
+    setFalas(l => l.map(x => (x.id === f.id ? { ...x, resumo: sim ? 'Descartei o gasto.' : 'Mantive o gasto.', quem: 'dindin' } : x)))
+  }
+
   /** Vai para o agente certo sem a pessoa escolher. Sem saber quem é, tudo é gasto: nada se perde. */
   async function responder(texto: string, aba: AgenteId, alvo?: string | null): Promise<void> {
     const d = dadosRef.current
@@ -628,7 +669,11 @@ export function Conversa() {
       limpar()
       return dizer(aba, { tipo: 'apresentar', texto, personas })
     }
-    if (aba === 'dindin' && esperando.current.length && confirmaDito(texto) && !contas?.contaConfere()) return confirmar(texto, alvo)
+    if (aba === 'dindin' && refaz(texto)) {
+      limpar()
+      return perguntar(texto)
+    }
+    if (aba === 'dindin' && esperando.current.length && !contas?.contaConfere() && await aoGasto(texto, alvo)) return
     // Conta nova na tela: "dia 5" e "mercado" são dela
     if (aba === 'contas' && rascunho !== null && contas?.responderRascunho(texto)) return limpar()
     if (d?.contas?.length && (aba === 'dindin' || aba === 'contas')) {
@@ -681,7 +726,7 @@ export function Conversa() {
 
     // "Anotei. Quanto foi?" → a resposta completa a mesma anotação
     // "Quem é você?" não responde ao cartão: ele continua esperando
-    const resposta = agente === 'dindin' && !quemSeApresenta(texto) && !confirmaDito(texto) && (respostaPara(ultimo, texto) ?? correcaoPara(ultimo, texto))
+    const resposta = agente === 'dindin' && !quemSeApresenta(texto) && !confirmaDito(texto) && !refaz(texto) && (respostaPara(ultimo, texto) ?? correcaoPara(ultimo, texto))
     if (ultimo && resposta) {
       if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
       return
@@ -823,6 +868,7 @@ export function Conversa() {
       onGasto={() => { setFalas(l => l.filter(f => f.id !== fala.id)); void registrar(fala.texto) }}
       onLista={() => void porNaLista(fala, fala.tipo === 'privada')}
       onPergunta={() => { setFalas(l => l.filter(f => f.id !== fala.id)); perguntar(fala.texto) }}
+      onDescarte={esperando.current.some(e => e.id === fala.alvo) ? sim => void descarte(fala, sim) : undefined}
       onDispensar={() => setFalas(l => l.filter(f => f.id !== fala.id))}
       onDesfazer={() => {
         if (!dados) return
@@ -840,7 +886,7 @@ export function Conversa() {
     >
       {fala.tipo === 'pergunta' && dados && perguntas && (
         <perguntas.Resposta
-          id={fala.id} texto={fala.texto} dados={dados} onMudou={() => sincronizar(true)} onPerguntar={perguntar}
+          id={fala.id} texto={fala.texto} dados={dados} escopo={escopo} onMudou={() => sincronizar(true)} onPerguntar={perguntar}
           assunto={assunto} podeRolar={() => noFim.current} onVerPrecos={() => trocar('precos')} onResumo={resumir(fala.id)}
         />
       )}
@@ -952,6 +998,12 @@ export function Conversa() {
         {dados && <div ref={lugar} className="-my-2 empty:hidden" style={temAnterior(dados.eu.id) ? { display: 'block', minHeight: 44 } : undefined} />}
         {dados && contas && <contas.ContasPendentes dados={dados} quem={quem(dados.eu.id)} />}
         {dados && racha && <racha.AReceber dados={dados} onMudou={() => sincronizar(true)} />}
+
+        {historico && dados && idos && (
+          <historico.Abertura
+            dados={dados} escopo={escopo} livre={!naTela && !esperando.current.length && !temContas && !semRede} onPerguntar={t => void responder(t, 'dindin')}
+          />
+        )}
 
         {doServidor.length > 0 && (
           <section aria-label="Para confirmar" className="flex shrink-0 flex-col gap-3.5">

@@ -1,6 +1,7 @@
 import type { Aprendido, NovoGastoInput } from '@/app/(app)/actions'
 import type { Repetida } from '@/components/pergunta-parecida'
 import type { DadosCasca, Pendente, TipoCaptura } from './casca'
+import type { TetoCruzado } from './consultor/cabe'
 import type { Escopo } from './captura/escopo'
 import type { Interpretacao } from './captura/regra'
 import { faltaSubir, LISTA_VAZIA, type ListaGuardada } from './mercado/lista'
@@ -79,6 +80,8 @@ export type ItemFila = {
   parecida: Repetida | null
   /** Categoria que esta correção ensinou */
   aprendido: Aprendido | null
+  /** Este gasto fez a categoria chegar a 90% ou 100% do teto. Ausente em item de versão anterior */
+  teto?: TetoCruzado
   /** null = o texto decide se a conta do racha aparece; false = não rachar */
   racha: RachaItem | false | null
   feito: Desfecho | null
@@ -295,7 +298,7 @@ type Confirmar = Extract<ItemFila['decisao'], { tipo: 'confirmar' }>
 export type ApiFila = {
   guardar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho; sugestao: Interpretacao }>>
   ajustar(i: ItemFila): Promise<Resposta<{ status: 'pendente' | Desfecho }>>
-  confirmar(i: ItemFila, d: Confirmar): Promise<Resposta<{ status: Desfecho; aprendido?: Aprendido; racha?: { data?: Racha | null; error?: string } } | { status: 'parecida'; com: Repetida['com'] }>>
+  confirmar(i: ItemFila, d: Confirmar): Promise<Resposta<{ status: Desfecho; aprendido?: Aprendido; teto?: TetoCruzado; racha?: { data?: Racha | null; error?: string } } | { status: 'parecida'; com: Repetida['com'] }>>
   juntar(i: ItemFila, alvo: string): Promise<Resposta<{ status: Desfecho }>>
   descartar(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
   desfazer(i: ItemFila): Promise<Resposta<{ status: Desfecho }>>
@@ -366,6 +369,7 @@ export async function subirFila(
         await fila.alterar(id, { decisao: null, erro: null, parecida: { com: r.ok.com, gasto, corrigiu } })
       } else if (r.ok.status !== 'parecida') {
         await fila.alterar(id, { feito: r.ok.status, erro: null, aprendido: ('aprendido' in r.ok && r.ok.aprendido) || null,
+          teto: 'teto' in r.ok ? r.ok.teto : undefined,
           // Registrou, mas pode não ter rachado: o cartão oferece tentar de novo
           ...(tipo === 'confirmar' && decisao.racha && item.racha && {
             racha: 'racha' in r.ok && r.ok.racha?.data ? { feito: r.ok.racha.data } : { ...item.racha, erro: ('racha' in r.ok && r.ok.racha?.error) || '' },

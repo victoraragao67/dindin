@@ -6,9 +6,10 @@ import type { DadosCasca } from '@/lib/casca'
 import { reais } from '@/lib/contas/agrupar'
 import { marcarCancelado } from '@/lib/conversa/historico'
 import { formatDate, todayBRTStr } from '@/lib/date'
-import { chamar } from '@/lib/fila-local'
 import { paraCampo, textoQuantidade } from '@/lib/notinha'
 import { destaque } from '@/lib/perguntas/calcular'
+import type { Escopo } from '@/lib/captura/escopo'
+import { refazer } from '@/lib/consultor/pedido'
 import { continuar, VALE_MS } from '@/lib/perguntas/continuar'
 import { perguntaPorRegra } from '@/lib/perguntas/entender'
 import { FORA, fraseComparada, maiuscula, nomeDoMes as nomeDoMesEm, quemResponde, quemRespondeu, resumir } from '@/lib/perguntas/frases'
@@ -17,20 +18,16 @@ import { parteDaCasa } from '@/lib/racha/dividir'
 import type { Anterior, Comparado, GastoRecente, LinhaCategoria, Motivo, RespostaPergunta, Teto } from '@/lib/perguntas/tipos'
 import { Assinatura } from './assinatura'
 import { IconeCadeado, IconeCerto } from './icones'
-import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, SERIFA, Texto, valorValido } from './pecas'
+import { Juizo } from './juizo'
+import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, Linha, Mudo, pedir, SERIFA, Texto, valorValido } from './pecas'
 
 /* Respostas às perguntas, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
 
+/** Para o que o Juízo diz ao abrir (historico.tsx) */
+export { Juizo, resumir }
+
 type Tipo<T extends RespostaPergunta['tipo']> = Extract<RespostaPergunta, { tipo: T }>
 type Estado = { ok: RespostaPergunta } | { erro: string }
-
-async function pedir<T>(corpo: Record<string, unknown>): Promise<{ ok: T } | { erro: string }> {
-  const r = await chamar<T>('/api/perguntar', corpo)
-  if ('ok' in r) return r
-  if (r.falha === 'sessao') window.location.replace('/login')
-  if (r.falha === 'outra-conta') window.location.reload()
-  return { erro: r.falha === 'recusado' ? r.erro : 'Não consegui agora. Confira a internet e tente de novo.' }
-}
 
 /** Já respondidas nesta abertura: trocar de aba e voltar não pergunta de novo. */
 const respondidas = new Map<string, RespostaPergunta>()
@@ -39,6 +36,8 @@ type Props = {
   id: string
   texto: string
   dados: DadosCasca
+  /** O seletor da conversa: a visão do Juízo */
+  escopo: Escopo
   /** Algo foi registrado ou cancelado: o saldo pode ter mudado */
   onMudou: () => void
   onPerguntar: (texto: string) => void
@@ -52,11 +51,12 @@ type Props = {
 
 export type Assunto = { consulta: Anterior; em: number }
 
-export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, podeRolar, onVerPrecos, onResumo }: Props) {
+export function Resposta({ id, texto, dados, escopo, onMudou, onPerguntar, assunto, podeRolar, onVerPrecos, onResumo }: Props) {
   const caixa = useRef<HTMLDivElement>(null)
   const usuario = dados.eu.id
   const [estado, setEstado] = useState<Estado | null>(() => { const r = respondidas.get(id); return r ? { ok: r } : null })
   const [vez, setVez] = useState(0)
+  const [visao] = useState(escopo)
   // O assunto de quando a pessoa perguntou, não o de agora
   const [anterior] = useState(() => (assunto.current && Date.now() - assunto.current.em < VALE_MS ? assunto.current.consulta : null))
   const entregar = useRef(onResumo)
@@ -64,7 +64,7 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
 
   // Sabendo pela regra, já diz quem está olhando
   const [esperado] = useState(() => {
-    const c = { texto, hoje: todayBRTStr(), categorias: dados.categorias, parceiro: dados.parceiro?.apelido ?? null }
+    const c = { texto, hoje: todayBRTStr(), categorias: dados.categorias, parceiro: dados.parceiro?.apelido ?? null, escopo }
     return quemResponde(perguntaPorRegra(c) ?? continuar(c, anterior))
   })
 
@@ -72,7 +72,7 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
     if (respondidas.has(id)) return
     let vivo = true
     setEstado(null)
-    void pedir<RespostaPergunta & { consulta?: Anterior }>({ acao: 'perguntar', usuario, texto, anterior }).then(r => {
+    void pedir<RespostaPergunta & { consulta?: Anterior }>({ acao: 'perguntar', usuario, texto, anterior, escopo: visao }).then(r => {
       if ('ok' in r) {
         respondidas.set(id, r.ok)
         if (r.ok.consulta) assunto.current = { consulta: r.ok.consulta, em: Date.now() }
@@ -80,7 +80,7 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
       if (vivo) setEstado(r)
     })
     return () => { vivo = false }
-  }, [anterior, assunto, id, texto, usuario, vez])
+  }, [anterior, assunto, id, texto, usuario, vez, visao])
 
   // A resposta é mais alta que o "Pensando…": mostra desde o começo dela
   const chegou = !!estado
@@ -89,8 +89,10 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
   useEffect(() => { if (chegou && rolar.current()) caixa.current?.scrollIntoView({ block: 'start' }) }, [chegou])
 
   const r = estado && 'ok' in estado ? estado.ok : null
+  const doJuizo = !!r && quemRespondeu(r) === 'juizo'
   const eu = dados.eu
-  useEffect(() => { if (r) entregar.current(resumir(r, eu, todayBRTStr()), quemRespondeu(r)) }, [eu, r])
+  const casal = !!dados.parceiro
+  useEffect(() => { if (r) entregar.current(resumir(r, eu, todayBRTStr(), casal), quemRespondeu(r)) }, [casal, eu, r])
   const p = { dados, usuario, onMudou }
   return (
     <div ref={caixa} aria-live="polite" className="flex shrink-0 flex-col gap-3.5">
@@ -102,6 +104,7 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
           <Texto onClick={() => setVez(v => v + 1)}>Tentar de novo</Texto>
         </div>
       )}
+      {r && doJuizo && <Juizo r={r} dados={dados} onPerguntar={onPerguntar} />}
       {r?.tipo === 'saldo' && <Saldo inicial={r} {...p} />}
       {r?.tipo === 'meu' && <MeuMes r={r} />}
       {r?.tipo === 'casal' && <CasalMes r={r} />}
@@ -113,7 +116,7 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, pode
       {(r?.tipo === 'preco' || r?.tipo === 'cesta') && <div><Claro onClick={onVerPrecos}>Ver os preços</Claro></div>}
       {r?.tipo === 'explicar' && <p className="text-base [overflow-wrap:anywhere]">{r.texto}</p>}
       {r?.tipo === 'de_que' && <DeQue mes={r.mes} dados={dados} onPerguntar={onPerguntar} />}
-      {r?.tipo === 'fora' && <Fora motivo={r.motivo} dados={dados} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
+      {r?.tipo === 'fora' && !doJuizo && <Fora motivo={r.motivo} dados={dados} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
     </div>
   )
 }
@@ -129,16 +132,15 @@ const redondo = (centavos: number) => `R$\u00a0${Math.round(centavos / 100).toLo
 const Numero = ({ children }: { children: React.ReactNode }) => (
   <p className="text-[40px] font-semibold leading-none tracking-tight" style={SERIFA}>{children}</p>
 )
-const Mudo = ({ children }: { children: React.ReactNode }) => <p className="text-sm" style={{ color: 'var(--muted)' }}>{children}</p>
-const Linha = ({ nome, valor }: { nome: React.ReactNode; valor: string }) => (
-  <div className="flex justify-between gap-3 text-[15px]"><dt className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">{nome}</dt><dd className="shrink-0 font-semibold">{valor}</dd></div>
-)
-
 /** "E restaurante", sem "?": ainda é sobre a resposta de cima? */
 export function continuaAssunto(texto: string, dados: DadosCasca, assunto: Assunto | null): boolean {
   if (!assunto || Date.now() - assunto.em >= VALE_MS || /^\s*é/i.test(texto.normalize('NFC'))) return false
   return !!continuar({ texto, hoje: todayBRTStr(), categorias: dados.categorias, parceiro: dados.parceiro?.apelido ?? null }, assunto.consulta)
 }
+
+/** "E por 300?", logo depois de uma conta do Juízo: refaz a conta, não é gasto */
+export const refazConta = (texto: string, dados: DadosCasca, assunto: Assunto | null) =>
+  !!assunto && Date.now() - assunto.em < VALE_MS && assunto.consulta.funcao === 'cabe' && !!refazer(texto, dados.categorias, assunto.consulta)
 
 /* ── Saldo e PIX ────────────────────────────────────────────── */
 

@@ -15,6 +15,7 @@ import { dataValidaOuHoje, somarDias } from '@/lib/captura/texto'
 import { gerarToken, hashToken } from '@/lib/captura/token'
 import { IGUAIS_PARA_OFERECER, iguaisSeguidas } from '@/lib/contas/agrupar'
 import { semTabela } from '@/lib/contas/pendentes'
+import { REGRAS } from '@/lib/consultor/regras'
 import { chaveLoja } from '@/lib/precos/lojas'
 import type { RespostaConfirmar } from '@/lib/contas/estado'
 import { todayBRTStr } from '@/lib/date'
@@ -1755,4 +1756,95 @@ async function editarRachado(id: string, novo: z.infer<typeof NovoGastoSchema>, 
   }
   revalidarRacha()
   return { data: { id } }
+}
+
+// ── Juízo: limites do "Só meu" e conselhos ───────────────────
+
+const SalvarLimiteSchema = z.object({
+  /** null = limite geral do espaço */
+  categoria_id: z.number().int().positive().nullable(),
+  valor_centavos: z.number().int().positive().max(5_000_000),
+})
+
+/** Só esta pessoa lê (RLS). Nada do casal muda, então nenhuma tela é refeita. */
+export async function salvarLimite(input: z.infer<typeof SalvarLimiteSchema>): Promise<ActionResult> {
+  const parsed = SalvarLimiteSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Escreva um valor válido.' }
+  const { categoria_id, valor_centavos } = parsed.data
+  const user = await getUser()
+  if (!user) return { error: 'Usuário não autenticado.' }
+  const db = createClient()
+  if (categoria_id !== null) {
+    const { data } = await db.from('categories').select('id').eq('id', categoria_id).eq('ativo', true).maybeSingle()
+    if (!data) return { error: 'Esta categoria não existe mais.' }
+  }
+
+  // Os índices únicos são parciais: sem upsert, muda o que existe ou cria
+  const mudar = () => {
+    const q = db.from('limites_pessoais').update({ valor_centavos, updated_at: new Date().toISOString() }).eq('user_id', user.id)
+    return (categoria_id === null ? q.is('categoria_id', null) : q.eq('categoria_id', categoria_id)).select('id')
+  }
+  let r = await mudar()
+  if (!r.error && !r.data.length) {
+    r = await db.from('limites_pessoais').insert({ user_id: user.id, categoria_id, valor_centavos }).select('id')
+    // Dois toques ao mesmo tempo: o outro criou primeiro
+    if (r.error?.code === '23505') r = await mudar()
+  }
+  if (r.error || !r.data.length) {
+    console.error('[salvarLimite]', r.error?.code)
+    return { error: 'Não consegui salvar o limite. Tente de novo.' }
+  }
+  return { data: { id: r.data[0].id } }
+}
+
+const ConselhoSchema = z.object({ regra: z.enum(REGRAS), alvo: z.string().max(80), escopo: z.enum(['casal', 'pessoal']) })
+
+/** Marca que este foi o conselho do mês. false = não ficou registrado: não mostrar. */
+export async function registrarConselho(input: z.infer<typeof ConselhoSchema>): Promise<boolean> {
+  const parsed = ConselhoSchema.safeParse(input)
+  const [casal, user] = await Promise.all([getCasal(), getUser()])
+  if (!parsed.success || !user || !casal.casalId || casal.status !== 'active') return false
+  const { regra, alvo, escopo } = parsed.data
+  const { error } = await createClient().from('conselhos').insert({
+    casal_id: casal.casalId, user_id: escopo === 'pessoal' ? user.id : null, mes: `${todayBRTStr().slice(0, 7)}-01`, regra, alvo,
+  })
+  // 23505: a outra pessoa abriu ao mesmo tempo, e é o mesmo conselho
+  if (error && error.code !== '23505') console.error('[registrarConselho]', error.code)
+  return !error || error.code === '23505'
+}
+
+const ResponderConselhoSchema = ConselhoSchema.extend({
+  resposta: z.enum(['aceito', 'recusado']),
+  /** Só ao aceitar um ajuste de teto: o valor que a pessoa conferiu */
+  teto: z.object({ valor_centavos: z.number().int().positive().max(5_000_000), mes: z.string().regex(/^20\d\d-(?:0[1-9]|1[0-2])-01$/) }).optional(),
+})
+
+/** "Mudar o teto", já conferido, ou "Agora não". Recusado não volta por 3 meses. */
+export async function responderConselho(input: z.infer<typeof ResponderConselhoSchema>): Promise<ActionResult> {
+  const parsed = ResponderConselhoSchema.safeParse(input)
+  if (!parsed.success) return { error: 'Escreva um valor válido.' }
+  const { regra, alvo, escopo, resposta, teto } = parsed.data
+  const [casal, user] = await Promise.all([getCasal(), getUser()])
+  if (!user || !casal.casalId || casal.status !== 'active') return { error: 'Nenhum casal ativo.' }
+
+  if (resposta === 'aceito' && teto) {
+    const categoria = Number(alvo)
+    if (!Number.isInteger(categoria) || categoria < 0) return { error: 'Pedido inválido.' }
+    const [ano, mes] = teto.mes.split('-').map(Number)
+    // 0 é o limite geral de "Só meu"
+    const r = escopo === 'pessoal' ? await salvarLimite({ categoria_id: categoria || null, valor_centavos: teto.valor_centavos })
+      : await salvarMeta(categoria, teto.valor_centavos, mes, ano)
+    if (r.error !== undefined) return r
+  }
+
+  const db = createClient()
+  const q = db.from('conselhos').update({ resposta, respondido_por: user.id })
+    .eq('casal_id', casal.casalId).eq('mes', `${todayBRTStr().slice(0, 7)}-01`).eq('regra', regra).eq('alvo', alvo).is('resposta', null)
+  const { error } = await (escopo === 'casal' ? q.is('user_id', null) : q.eq('user_id', user.id))
+  if (error) {
+    console.error('[responderConselho]', error.code)
+    // O teto já mudou: só o registro da resposta falhou
+    if (!teto) return { error: 'Não consegui agora. Tente de novo.' }
+  }
+  return { data: { id: alvo } }
 }

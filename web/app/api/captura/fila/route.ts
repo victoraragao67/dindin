@@ -5,6 +5,10 @@ import {
   ajustarCaptura, confirmarCaptura, confirmarCapturaPessoal, confirmarERachar, corrigirNotinha, desfazerCaptura, descartarCaptura, esquecerCategoria, guardarCaptura, juntarNotinha,
   type NovoGastoInput,
 } from '@/app/(app)/actions'
+import { getCasal } from '@/lib/supabase/get-casal'
+import type { TetoCruzado } from '@/lib/consultor/cabe'
+import { tetoCruzado } from '@/lib/consultor/ler'
+import { todayBRTStr } from '@/lib/date'
 import type { Correcao } from '@/lib/notinha'
 import type { PlanoRacha } from '@/lib/racha/dividir'
 
@@ -46,6 +50,17 @@ const Corpo = z.discriminatedUnion('acao', [
   // `notinha` também é validada pela action
   z.object({ acao: z.literal('corrigir'), ...base, notinha: z.custom<Correcao>(v => typeof v === 'object' && v !== null) }),
 ])
+
+/** O gasto já está registrado: sem o teto, só não há o aviso */
+async function tetoDoGasto(gastoId: string, eu: string): Promise<TetoCruzado | null> {
+  try {
+    const { casalId } = await getCasal()
+    return casalId ? await tetoCruzado({ db: createClient(), eu, casalId, hoje: todayBRTStr() }, gastoId) : null
+  } catch (err) {
+    console.error('[teto]', err instanceof Error ? err.message.slice(0, 40) : 'erro')
+    return null
+  }
+}
 
 export async function POST(request: Request) {
   const user = await getUser()
@@ -96,10 +111,13 @@ export async function POST(request: Request) {
   // Já existe uma compra igual do casal: nada foi registrado, e a pessoa decide
   if ('parecida' in r && r.parecida) return Response.json({ status: 'parecida', com: r.parecida })
   if (r.error === undefined) {
+    // Só no do casal, e depois do racha: conta a parte de casa
+    const teto = pedido.acao === 'confirmar' && pedido.escopo === 'casal' && r.data ? await tetoDoGasto(r.data.id, user.id) : null
     return Response.json({
       status: { ajustar: 'pendente', confirmar: 'confirmada', descartar: 'descartada', juntar: 'descartada' }[pedido.acao],
       ...(r.data && 'aprendido' in r.data && { aprendido: r.data.aprendido }),
       racha: 'racha' in r ? r.racha : undefined,
+      ...(teto && { teto }),
     })
   }
 

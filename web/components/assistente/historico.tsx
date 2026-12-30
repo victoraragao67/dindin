@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { entrada, type Entrada as TipoEntrada, type Fato } from '@/lib/agentes/entradas'
-import type { PersonaId } from '@/lib/agentes/registro'
+import { carregarPerguntas, type ModuloPerguntas, type PersonaId } from '@/lib/agentes/registro'
+import type { Escopo } from '@/lib/captura/escopo'
 import { apresentacao, respostaDoPapo } from '@/lib/agentes/textos'
 import { lerCartao } from '@/lib/cartao'
 import { CHAVE_CONVERSA, type DadosCasca } from '@/lib/casca'
@@ -17,7 +18,7 @@ import { chamar, type ItemFila } from '@/lib/fila-local'
 import { visiveis } from '@/lib/mercado/lista'
 import { guardarLista, ouvirLista, sincronizarLista } from '@/lib/mercado/sincronizar'
 import { formatCurrency } from '@/lib/money'
-import type { Variacao } from '@/lib/perguntas/tipos'
+import type { RespostaPergunta, Variacao } from '@/lib/perguntas/tipos'
 import { Assinatura } from './assinatura'
 import type { Fala } from './fala'
 import { IconeCadeado } from './icones'
@@ -133,7 +134,7 @@ export function Historico({ dados, itens, idos, falas, caixa, lugar, onRepetir, 
   }, [mapa, usuario])
 
   const naTela = new Set([
-    ...itens.flatMap(i => [i.id, `entrada-${i.grupo}`]), ...falas.map(f => f.id), ...Array.from(mapa.values()).map(idDaConta),
+    ...itens.flatMap(i => [i.id, `entrada-${i.grupo}`]), ...falas.map(f => f.id), ...Array.from(mapa.values()).map(idDaConta), ...(aoAbrir ? [aoAbrir.id] : []),
   ])
   const antigas = linhas.filter(l => !naTela.has(l.id))
   const tem = antigas.length > 0
@@ -284,7 +285,7 @@ export function Entrada({ itens, dados, naLista, esperando, onTela, onApareceu }
     const { dados, itens, naLista, esperando } = agora.current
     if (esperando) return
     const fatos = itens.filter(i => i.feito === 'confirmada' && !daLista.has(i.id)).map((i): Fato => ({
-      escopo: i.escopo, categoria: lerCartao(i, dados).categoria?.nome ?? '', notinha: i.itens.length > 0, variacoes: variou.get(i.id) ?? [],
+      escopo: i.escopo, categoria: lerCartao(i, dados).categoria?.nome ?? '', notinha: i.itens.length > 0, variacoes: variou.get(i.id) ?? [], teto: i.teto,
     }))
     if (!fatos.length) return
     const hoje = todayBRTStr()
@@ -294,7 +295,7 @@ export function Entrada({ itens, dados, naLista, esperando, onTela, onApareceu }
       decididas.set(grupo, e)
       setVez(v => v + 1)
       void anotarVista(usuario, 'vistas', e.chave, hoje)
-      void guardarLinhas([{ id: `entrada-${grupo}`, usuario, em: Date.now(), quem: 'xepa', tipo: 'entrada', texto: '', escopo: 'casal', resumo: e.texto }])
+      void guardarLinhas([{ id: `entrada-${grupo}`, usuario, em: Date.now(), quem: e.quem, tipo: 'entrada', texto: '', escopo: 'casal', resumo: e.texto }])
     })
   }, [grupo, terminou, usuario])
 
@@ -304,16 +305,77 @@ export function Entrada({ itens, dados, naLista, esperando, onTela, onApareceu }
   if (!visivel) return null
   return (
     <div role="status" className="flex flex-col gap-2 pt-1">
-      <Assinatura id="xepa" />
+      <Assinatura id={e.quem} />
       <p className="text-base [overflow-wrap:anywhere]">{e.texto}</p>
-      <div className="flex flex-wrap gap-2">
+      {e.tipo !== 'teto' && <div className="flex flex-wrap gap-2">
         {e.tipo === 'subiu' ? <Escuro onClick={() => onTela('precos')}>Ver os preços</Escuro> : (
           <>
             <Escuro onClick={() => onTela('mercado')}>Conferir a lista</Escuro>
             <Claro onClick={() => { setCalada(true); decididas.set(grupo, null); void anotarVista(usuario, 'caladas', e.tipo, todayBRTStr()) }}>Agora não</Claro>
           </>
         )}
-      </div>
+      </div>}
+    </div>
+  )
+}
+
+/* ── O Juízo, ao abrir ──────────────────────────────────────── */
+
+type AoAbrir = { id: string; usuario: string; r: RespostaPergunta }
+/** Uma vez por abertura. Fica guardado: trocar de tela e voltar mostra o mesmo. */
+let aoAbrir: AoAbrir | null = null
+let perguntou: string | null = null
+
+/** Fechamento do mês, do dia 1 ao 5, ou o conselho do mês. Cada um aparece uma vez. */
+export function Abertura({ dados, escopo, livre, onPerguntar }: {
+  dados: DadosCasca
+  escopo: Escopo
+  /** Nada esperando resposta, e a conversa ainda não começou */
+  livre: boolean
+  onPerguntar: (texto: string) => void
+}) {
+  const usuario = dados.eu.id
+  const [juizo, setJuizo] = useState<ModuloPerguntas | null>(null)
+  const [achado, setAchado] = useState(aoAbrir?.usuario === usuario ? aoAbrir : null)
+  const casal = useRef(!!dados.parceiro)
+  casal.current = !!dados.parceiro
+  const eu = useRef(dados.eu)
+  eu.current = dados.eu
+  const agora = useRef(livre)
+  agora.current = livre
+
+  useEffect(() => {
+    if (!livre || perguntou === usuario) return
+    perguntou = usuario
+    const hoje = todayBRTStr()
+    const doMes = `fechamento:${hoje.slice(0, 7)}`
+    void (async () => {
+      const { vistas } = await lerVistas(usuario)
+      const x = await chamar<RespostaPergunta | null>('/api/perguntar', { acao: 'abrir', usuario, escopo, viu_fechamento: !!vistas[doMes] })
+      // Sem internet, fica para a próxima vez. A pessoa já começou a escrever: não entra por cima
+      if (!('ok' in x)) { perguntou = null; return }
+      const r = x.ok
+      const m = r && await carregarPerguntas()
+      if (!r || !m || !agora.current || eu.current.id !== usuario) return
+      const chave = r.tipo === 'fechamento' ? doMes : r.tipo === 'conselho' ? `conselho:${hoje.slice(0, 7)}:${r.escopo}:${r.conselho.regra}:${r.conselho.alvo}` : null
+      if (!chave || vistas[chave]) return
+      aoAbrir = { id: `juizo-${chave}`, usuario, r }
+      setJuizo(m)
+      setAchado(aoAbrir)
+      void anotarVista(usuario, 'vistas', chave, hoje)
+      void guardarLinhas([{
+        id: aoAbrir.id, usuario, em: Date.now(), quem: 'juizo', tipo: 'entrada', texto: '',
+        escopo: r.tipo === 'conselho' ? r.escopo : 'casal', resumo: m.resumir(r, eu.current, hoje, casal.current),
+      }])
+    })().catch(() => { perguntou = null })
+  }, [escopo, livre, usuario])
+
+  useEffect(() => { if (achado && !juizo) void carregarPerguntas().then(setJuizo).catch(() => {}) }, [achado, juizo])
+  if (!achado || achado.usuario !== usuario || !juizo) return null
+  return (
+    <div role="status" className="flex shrink-0 flex-col gap-3.5">
+      <Assinatura id="juizo" />
+      <juizo.Juizo r={achado.r} dados={dados} onPerguntar={onPerguntar} />
     </div>
   )
 }

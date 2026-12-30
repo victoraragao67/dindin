@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { normalizar, type CategoriaCaptura } from '../captura/texto'
+import { sinalDeEscopo, type Escopo } from '../captura/escopo'
+import { normalizar, parcelasDoTexto, valorPorRegra, type CategoriaCaptura } from '../captura/texto'
 import { gerarJson } from '../llm/gemini'
 import { continuar } from './continuar'
 import { falaDeMes, mesDaPergunta, pediuAssunto, perguntaPorRegra, quantosDaPergunta } from './entender'
@@ -13,7 +14,7 @@ import type { Anterior, Consulta } from './tipos'
  */
 
 const Escolha = z.object({
-  funcao: z.enum(['saldo_do_casal', 'meu_mes', 'casal_mes', 'itens_mercado', 'ultimos', 'a_receber', 'preco_item', 'cesta_mes', 'explicar', 'fora']),
+  funcao: z.enum(['saldo_do_casal', 'meu_mes', 'casal_mes', 'itens_mercado', 'ultimos', 'a_receber', 'preco_item', 'cesta_mes', 'cabe', 'avaliar', 'explicar', 'fora']),
   categoria_id: z.number().int().nullish(),
   escopo: z.enum(['todos', 'meus', 'casal', 'pessoal']).nullish(),
   item: z.string().max(80).nullish(),
@@ -33,8 +34,10 @@ Funções:
 - a_receber: quanto amigos ainda devem à pessoa por compras rachadas.
 - preco_item: o preço de um produto, quanto ele estava ou se subiu.
 - cesta_mes: se os preços ou as compras de mercado ficaram mais caros de um mês para o outro.
+- cabe: se um gasto do dia a dia cabe no orçamento deste mês, ou quanto ainda dá para gastar.
+- avaliar: investimento, empréstimo, financiamento, seguro ou outro produto financeiro.
 - explicar: dúvida sobre como usar o DinDin, ou como organizar as contas ${temParceiro ? 'a dois' : 'da casa'}.
-- fora: qualquer outra coisa. Exemplos: gastos só do parceiro, conselho, previsão, comparação de gastos entre períodos, onde comprar, dia ou semana, contas a vencer, lista de compras.
+- fora: qualquer outra coisa. Exemplos: gastos só do parceiro, previsão, comparação de gastos entre períodos, onde comprar, dia ou semana, contas a vencer, lista de compras.
 Na dúvida, fora.
 
 Categorias: ${JSON.stringify(categorias.map(c => ({ id: c.id, nome: c.nome, tambem: c.aliases })))}
@@ -47,17 +50,18 @@ Responda só com JSON: {"funcao": string, "categoria_id": number|null, "escopo":
 O que o DinDin faz: anota gastos por texto, áudio ou foto da notinha, do casal ou só da pessoa; pergunta das contas que vencem; guarda a lista de compras; mostra saldo, preços das notinhas e o total por mês; divide compras com amigos. Não diga que faz outra coisa.`
 
 export async function escolherConsulta(
-  texto: string, hoje: string, categorias: CategoriaCaptura[], parceiro: string | null, ultima: Anterior | null = null,
+  texto: string, hoje: string, categorias: CategoriaCaptura[], parceiro: string | null, ultima: Anterior | null = null, escopo: Escopo = 'casal',
 ): Promise<Consulta> {
   // Veio do aparelho: a categoria tem que ser deste casal
   const anterior = ultima && 'categoria_id' in ultima && ultima.categoria_id !== null && !categorias.some(c => c.id === ultima.categoria_id) ? null : ultima
-  const contexto = { texto, hoje, categorias, parceiro }
+  const contexto = { texto, hoje, categorias, parceiro, escopo }
   const regra = perguntaPorRegra(contexto) ?? continuar(contexto, anterior)
   if (regra) return regra
 
   const lido = Escolha.safeParse(await gerarJson(instrucao(categorias, !!parceiro), JSON.stringify({ pergunta: texto, ...(anterior && { anterior }) }), { maxTokens: 300, timeoutMs: 8000 }))
   if (!lido.success || lido.data.funcao === 'fora') return { funcao: 'fora', motivo: 'assunto' }
-  const { funcao, escopo, explicacao } = lido.data
+  const { funcao, escopo: autoria, explicacao } = lido.data
+  if (funcao === 'avaliar') return { funcao: 'fora', motivo: 'investir' }
   if (funcao === 'explicar') return explicacaoServe(explicacao) ? { funcao, texto: explicacao.trim() } : { funcao: 'fora', motivo: 'assunto' }
   if (funcao === 'saldo_do_casal' || funcao === 'a_receber' || funcao === 'cesta_mes') return { funcao }
   if (funcao === 'preco_item') {
@@ -68,7 +72,15 @@ export async function escolherConsulta(
 
   // Mês, quantidade e categoria são conferidos aqui, não aceitos da IA
   const categoria_id = categorias.find(c => c.id === lido.data.categoria_id)?.id ?? null
-  if (funcao === 'ultimos') return { funcao, n: quantosDaPergunta(texto), escopo: escopo ?? 'todos', categoria_id }
+  if (funcao === 'cabe') {
+    // A conta é deste mês, e o valor é o que está escrito
+    if (mesDaPergunta(texto, hoje) !== `${hoje.slice(0, 7)}-01`) return { funcao: 'fora', motivo: 'este_mes' }
+    const valor = valorPorRegra(texto, categorias)
+    const visao = sinalDeEscopo(texto, parceiro)?.escopo ?? escopo
+    return valor === null && categoria_id === null ? { funcao: 'sobra', escopo: visao }
+      : { funcao, valor, parcelas: valor === null ? 1 : parcelasDoTexto(texto) ?? 1, categoria_id, escopo: visao }
+  }
+  if (funcao === 'ultimos') return { funcao, n: quantosDaPergunta(texto), escopo: autoria ?? 'todos', categoria_id }
   // "E com o restaurante, quanto foi?" fala do mês de antes
   const herda = anterior && 'mes' in anterior && /^\s*e\s/i.test(texto) && !falaDeMes(texto)
   const mes = mesDaPergunta(texto, hoje) && herda ? anterior.mes : mesDaPergunta(texto, hoje)
