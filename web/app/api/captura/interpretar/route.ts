@@ -8,9 +8,11 @@ import { processarCaptura, refinarCaptura } from '@/lib/captura/processar'
  * POST /api/captura/interpretar — segunda metade da captura no app.
  *
  * É rota, e não Server Action, porque o Next enfileira as actions: esperar a
- * IA (até 5 s) travaria a próxima captura. Exige sessão; a RLS limita ao casal.
+ * IA (até 12 s) travaria a próxima captura. Exige sessão; a RLS limita ao casal.
  */
 export const dynamic = 'force-dynamic'
+/** A IA pode levar 12 s; o padrão da Vercel pode cortar antes */
+export const maxDuration = 30
 
 const Corpo = z.object({ id: z.string().uuid() })
 

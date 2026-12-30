@@ -52,7 +52,17 @@ export type LeituraIA =
   /** limite = 429; cortada = a resposta não coube, e lista parcial não serve */
   | { falha: 'limite' | 'cortada' | 'indisponivel' }
 
-type Limites = { maxTokens: number; timeoutMs: number }
+type Limites = {
+  maxTokens: number
+  /** Total, com as novas tentativas */
+  timeoutMs: number
+  /** Máximo da primeira tentativa: se ela travar, sobra tempo para a reserva */
+  primeiraMs?: number
+}
+
+/** Só o motivo: a resposta e o erro podem repetir o que a pessoa escreveu */
+export const registrarFalha = (origem: string, motivo: 'limite' | 'tempo' | 'rede' | 'cortada' | 'formato' | number) =>
+  console.error('[ia]', origem, motivo)
 
 /** "17s" em error.details[].retryDelay */
 function esperaIndicada(erro: unknown): number | null {
@@ -70,7 +80,7 @@ function esperaIndicada(erro: unknown): number | null {
 export async function lerComIA(
   instrucao: string,
   dado: string | Arquivo,
-  { maxTokens, timeoutMs }: Limites,
+  { maxTokens, timeoutMs, primeiraMs }: Limites,
 ): Promise<LeituraIA> {
   const key = process.env.GEMINI_API_KEY
   if (!key) return { falha: 'indisponivel' }
@@ -85,29 +95,37 @@ export async function lerComIA(
     generationConfig: { temperature: 0, maxOutputTokens: maxTokens, responseMimeType: 'application/json' },
   }
 
-  const tentar = async (modelo: string): Promise<LeituraIA & { espera?: number | null; foraDoAr?: boolean }> => {
-    const resta = ate - Date.now()
+  const tentar = async (modelo: string, maximo = Infinity): Promise<LeituraIA & { espera?: number | null; foraDoAr?: boolean }> => {
+    const resta = Math.min(ate - Date.now(), maximo)
     if (resta < 1000) return { falha: 'indisponivel' }
     try {
       const res = await pedir(modelo, key, corpo, resta)
-      if (res.status === 429) return { falha: 'limite', espera: esperaIndicada(await res.json().catch(() => null)) }
+      if (res.status === 429) {
+        registrarFalha(modelo, 'limite')
+        return { falha: 'limite', espera: esperaIndicada(await res.json().catch(() => null)) }
+      }
       if (!res.ok) {
-        // Só o código: a resposta pode repetir o que foi enviado
-        console.error('[gemini]', modelo, res.status)
+        registrarFalha(modelo, res.status)
         return { falha: 'indisponivel', foraDoAr: FORA_DO_AR.includes(res.status) }
       }
       const c = (await res.json())?.candidates?.[0]
-      if (c?.finishReason === 'MAX_TOKENS') return { falha: 'cortada' }
+      if (c?.finishReason === 'MAX_TOKENS') {
+        registrarFalha(modelo, 'cortada')
+        return { falha: 'cortada' }
+      }
       const partes = (c?.content?.parts ?? []) as { text?: string; thought?: boolean }[]
       const txt = partes.filter(p => !p.thought).map(p => p.text ?? '').join('')
-      return txt ? { ok: JSON.parse(txt) } : { falha: 'indisponivel' }
-    } catch {
-      return { falha: 'indisponivel' }
+      return { ok: JSON.parse(txt) }
+    } catch (err) {
+      const nome = err instanceof Error ? err.name : ''
+      const demorou = nome === 'TimeoutError' || nome === 'AbortError'
+      registrarFalha(modelo, demorou ? 'tempo' : nome === 'SyntaxError' ? 'formato' : 'rede')
+      return { falha: 'indisponivel', foraDoAr: demorou }
     }
   }
   const noLimite = (r: LeituraIA) => 'falha' in r && r.falha === 'limite'
 
-  const primeira = await tentar(modeloDaConversa())
+  const primeira = await tentar(modeloDaConversa(), primeiraMs)
   const semResposta = 'falha' in primeira && primeira.foraDoAr
   if (!noLimite(primeira) && !semResposta) return primeira
   const reserva = await tentar(MODELO_RESERVA)
@@ -126,8 +144,8 @@ export async function lerComIA(
 export async function gerarJson(
   instrucao: string,
   dado: string,
-  { maxTokens = 200, timeoutMs = 5000 }: Partial<Limites> = {},
+  { maxTokens = 200, timeoutMs = 5000, primeiraMs }: Partial<Limites> = {},
 ): Promise<unknown | null> {
-  const r = await lerComIA(instrucao, dado, { maxTokens, timeoutMs })
+  const r = await lerComIA(instrucao, dado, { maxTokens, timeoutMs, primeiraMs })
   return 'ok' in r ? r.ok : null
 }

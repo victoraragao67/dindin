@@ -6,7 +6,7 @@ import {
   conferirGastos, contextoDoPrompt, FORMATO_GASTOS, GastosLLM, REGRAS_GASTOS, type ContextoCaptura, type GastoLido,
 } from './interpretar'
 import { camposPendentes, completarComIA, porRegra } from './regra'
-import { categoriaPorRegra } from './texto'
+import { categoriaPorLugar, categoriaPorRegra } from './texto'
 
 const Resposta = z.object({ transcricao: z.string().nullable(), gastos: GastosLLM.nullish().catch(null) })
 
@@ -42,7 +42,8 @@ export function gastosDaTranscricao(
     const { escopo, duvida } = partes[0]
     return conferidos.map(g => ({
       ...g, escopo, duvida,
-      categoria_id: categoriaAprendida({ ...ctx, texto: g.texto, escopo }) ?? g.categoria_id ?? categoriaPorRegra(g.texto, ctx.categorias, g.valor_centavos),
+      categoria_id: categoriaAprendida({ ...ctx, texto: g.texto, escopo }) ?? g.categoria_id ?? categoriaPorRegra(g.texto, ctx.categorias, g.valor_centavos)
+        ?? categoriaPorLugar(g.texto, ctx.categorias),
     }))
   }
 

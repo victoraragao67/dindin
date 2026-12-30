@@ -33,6 +33,8 @@ export type DadosCasca = {
   parceiroAdmin: boolean
   tema: 'light' | 'dark'
   categorias: (CategoriaCaptura & { emoji: string; ordem: number })[]
+  /** Categorias dos gastos recentes do casal, da mais usada para a menos. Ausente em versão anterior */
+  usadas?: number[]
   pendentes: Pendente[]
   saldo: Divida | null
   /** Esperando resposta. Ausente no que foi guardado por versão anterior do app */

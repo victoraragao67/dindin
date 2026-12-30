@@ -35,6 +35,43 @@ describe('quando dá para rachar', () => {
   })
 })
 
+describe('o que falta', () => {
+  it('um por vez, na ordem: valor, categoria, quem pagou, data', () => {
+    expect(ler('dia 20 a Carla pagou').faltam).toEqual(['valor', 'categoria', 'pagador', 'data'])
+    expect(ler('80 no mercado').faltam).toEqual([])
+    expect(ler('80 no mercado dia 20')).toMatchObject({ faltam: ['data'], gasto: null })
+    expect(ler('80 no mercado dia vinte').faltam).toEqual(['data'])
+    expect(ler('80 no mercado, a Carla pagou').faltam).toEqual(['pagador'])
+  })
+  it('respondido, registra com a resposta', () => {
+    expect(ler('80 no mercado dia 20', { ajuste: { data_compra: '2026-12-20' } }).gasto?.data_compra).toBe('2026-12-20')
+    expect(ler('80 no mercado, a Carla pagou', { ajuste: { pagador_id: 'beto' } }).gasto?.pagador_apelido).toBe('Beto')
+  })
+  it('só meu, ou sem par: não pergunta quem pagou', () => {
+    expect(ler('80 no mercado, a Carla pagou', { escopo: 'pessoal' }).faltam).toEqual([])
+    expect(lerCartao(novoItem('a', '80 no mercado, a Carla pagou', '2026-12-29', 'ana', 1), { ...dados, parceiro: null }).faltam).toEqual([])
+  })
+  it('corrigir a categoria ensina; repetir a que estava, não', () => {
+    const d = { ...dados, categorias: [...dados.categorias, { id: 2, nome: 'Pet', aliases: [], emoji: '🐶', ordem: 2 }] }
+    const corrigiu = (id?: number) => lerCartao(novoItem('a', '80 no mercado', '2026-12-29', 'ana', 1, { ajuste: { categoria_id: id } }), d).corrigiu
+    expect([corrigiu(), corrigiu(1), corrigiu(2)]).toEqual([false, false, true])
+  })
+})
+
+describe('categoria escolhida no cartão', () => {
+  it('só faltava ela: fica pronto para registrar, e vale sobre a leitura que chegar depois', () => {
+    expect(ler('40 na joalheria').gasto).toBeNull()
+    expect(ler('40 na joalheria', { ajuste: { categoria_id: 1 } }).gasto).toMatchObject({ valor_total_centavos: 4000, categoria_id: 1 })
+    expect(ler('40 na joalheria', { ajuste: { categoria_id: 1 }, sugestao: { ...ler('40 na joalheria').lido, categoria_id: 9 } }).categoria?.id).toBe(1)
+  })
+  it('por extenso responde "Quanto foi?"', () => {
+    expect(respostaDeValor('quarenta reais')?.ajuste).toEqual({ valor_centavos: 4000 })
+    expect(respostaDeValor('foi quarenta e cinco e noventa')?.ajuste).toEqual({ valor_centavos: 4590 })
+    expect(respostaDeValor('trezentos reais em três vezes')?.ajuste).toEqual({ valor_centavos: 30000, parcelas: 3 })
+    expect(respostaDeValor('quarenta reais de padaria')).toBeNull()
+  })
+})
+
 describe('lerCartao', () => {
   it('registra o que está na tela', () => {
     expect(ler('80 no mercado').gasto).toEqual({
@@ -51,11 +88,15 @@ describe('lerCartao', () => {
   ] as const)('%o', (ajuste, pagador_apelido, divisao) => {
     expect(ler('80 no mercado', { ajuste }).gasto).toMatchObject({ pagador_apelido, divisao })
   })
-  it('valor respondido completa; parcelado, valor alto e sem categoria vão para o formulário', () => {
+  it('valor respondido completa; parcelado e valor alto pedem conferência, não formulário', () => {
     expect(ler('mercado').gasto).toBeNull()
     expect(ler('mercado', { ajuste: { valor_centavos: 4500 } }).gasto?.valor_total_centavos).toBe(4500)
-    expect(ler('300 em 3x no mercado')).toMatchObject({ parcelas: 3, gasto: null })
-    expect(ler('5000 no mercado').gasto).toBeNull()
+    expect(ler('300 em 3x no mercado')).toMatchObject({ conferir: '3x de R$\u00a0100,00', gasto: { parcelas: 3, valor_total_centavos: 30000 } })
+    expect(ler('100 em 3x no mercado').conferir).toBe('3x de R$\u00a033,33, a última de R$\u00a033,34')
+    expect(ler('8000 no mercado')).toMatchObject({ conferir: 'R$\u00a08.000,00. É isso mesmo?', gasto: { valor_total_centavos: 800000 } })
+    expect(ler('9000 em 3x no mercado').conferir).toBe('3x de R$\u00a03.000,00. R$\u00a09.000,00. É isso mesmo?')
+    expect(ler('80 no mercado').conferir).toBeNull()
+    expect(ler('8000').conferir).toBeNull()
     expect(ler('80 no dentista').gasto).toBeNull()
   })
 })

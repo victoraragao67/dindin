@@ -4,7 +4,10 @@ import { parcelasDoTexto, somarDias } from './texto'
 import { gerarToken, hashToken, tokenDoHeader } from './token'
 
 const mockGerarJson = vi.fn()
-vi.mock('../llm/gemini', () => ({ gerarJson: (...a: unknown[]) => mockGerarJson(...a) }))
+const registrada = vi.fn()
+vi.mock('../llm/gemini', () => ({
+  gerarJson: (...a: unknown[]) => mockGerarJson(...a), registrarFalha: (...a: unknown[]) => registrada(...a),
+}))
 
 const HOJE = '2026-12-29'
 const eu = { id: 'u-vitim', apelido: 'Vitim' }
@@ -29,7 +32,7 @@ const llm = (...rs: Record<string, unknown>[]) => mockGerarJson.mockResolvedValu
   gastos: rs.map(r => ({ valor_reais: null, categoria_id: null, pagador: 'eu', data_compra: HOJE, descricao: null, ...r })),
 })
 
-beforeEach(() => { mockGerarJson.mockReset().mockResolvedValue(null) })
+beforeEach(() => { registrada.mockReset(); mockGerarJson.mockReset().mockResolvedValue(null) })
 
 describe('regra (IA fora do ar)', () => {
   it.each([
@@ -37,7 +40,7 @@ describe('regra (IA fora do ar)', () => {
     ['80 mercado',                      8000,   MERCADO,     eu.id,       HOJE],
     ['Gaia pagou 45,90 de uber ontem',  4590,   TRANSPORTE,  parceiro.id, '2026-12-28'],
     ['R$ 1.234,56 passagem',            123456, VIAGEM,      eu.id,       HOJE],
-    ['2 pizzas por 90',                 9000,   null,        eu.id,       HOJE],
+    ['2 pizzas por 90',                 9000,   RESTAURANTE,        eu.id,       HOJE],
     ['20 no 99 anteontem',              2000,   TRANSPORTE,  eu.id,       '2026-12-27'],
     ['99 no mercado',                   9900,   MERCADO,     eu.id,       HOJE],
     ['2 mil de passagem',               200000, VIAGEM,      eu.id,       HOJE],
@@ -114,6 +117,32 @@ describe('IA', () => {
   })
 })
 
+describe('resposta imperfeita da IA', () => {
+  const texto = 'Quarenta reais de padaria pago por mim'
+  it.each([
+    ['campos ausentes',      { gastos: [{ valor_reais: 40, categoria_id: MERCADO }] }],
+    ['números em string',    { gastos: [{ valor_reais: '40,00', categoria_id: String(MERCADO), pagador: 'eu' }] }],
+    ['R$ na string',         { gastos: [{ valor_reais: 'R$ 40', categoria_id: MERCADO }] }],
+    ['um campo estranho',    { gastos: [{ valor_reais: 40, categoria_id: MERCADO, pagador: 'mim', data_compra: 20261229, descricao: {} }] }],
+    ['lista sem "gastos"',   [{ valor_reais: 40, categoria_id: MERCADO }]],
+  ])('%s: aproveita', async (_, resposta) => {
+    mockGerarJson.mockResolvedValue(resposta)
+    expect(await ler(texto)).toMatchObject({ valor_centavos: 4000, categoria_id: MERCADO, pagador_id: eu.id, data_compra: HOJE, interpretado_por: 'llm' })
+    expect(registrada).not.toHaveBeenCalled()
+  })
+  it('o valor da IA confere com o que está por extenso, e só com ele', async () => {
+    llm({ valor_reais: 45.9, categoria_id: MERCADO })
+    expect(await ler('quarenta e cinco e noventa na padaria')).toMatchObject({ valor_centavos: 4590 })
+    llm({ valor_reais: 2, categoria_id: MERCADO })
+    expect(await ler('dois pães')).toMatchObject({ valor_centavos: null })
+  })
+  it.each([[{}], [{ gastos: [] }], [{ gastos: [{}] }], ['texto']])('sem nada útil: usa a regra e registra só "formato": %j', async resposta => {
+    mockGerarJson.mockResolvedValue(resposta)
+    expect(await ler(texto)).toMatchObject({ valor_centavos: 4000, categoria_id: MERCADO, interpretado_por: 'regra' })
+    expect(registrada.mock.calls).toEqual([['texto', 'formato']])
+  })
+})
+
 describe('IA com vários gastos', () => {
   const texto = '80 mercado 60 academia'
   it('separa por trechos que existem no texto', async () => {
@@ -137,7 +166,7 @@ describe('IA com vários gastos', () => {
   it('pede limites próprios: uma lista não cabe em 200 tokens', async () => {
     llm({ valor_reais: 80 })
     await ler('80 mercado')
-    expect(mockGerarJson.mock.calls[0][2]).toEqual({ maxTokens: 1500, timeoutMs: 8000 })
+    expect(mockGerarJson.mock.calls[0][2]).toEqual({ maxTokens: 1500, timeoutMs: 12_000, primeiraMs: 7000 })
   })
 })
 

@@ -247,6 +247,8 @@ export type AjusteCaptura = {
   escopo: Escopo
   valor_centavos?: number
   pagador_id?: string
+  categoria_id?: number
+  data_compra?: string
 }
 
 /**
@@ -304,6 +306,8 @@ const AjusteSchema = z.object({
   escopo: EscopoSchema,
   valor_centavos: NovoGastoSchema.shape.valor_total_centavos.optional(),
   pagador_id: z.string().uuid().optional(),
+  categoria_id: NovoGastoSchema.shape.categoria_id.optional(),
+  data_compra: z.string().refine(d => dataValidaOuHoje(d, todayBRTStr()) === d, 'Data inválida.').optional(),
 })
 
 /**
@@ -319,6 +323,10 @@ export async function ajustarCaptura(id: string, input: AjusteCaptura): Promise<
     // A RLS de users só mostra o casal
     const { data: pessoa } = await supabase.from('users').select('id').eq('id', parsed.data.pagador_id).maybeSingle()
     if (!pessoa) return { error: 'Usuário não encontrado.' }
+  }
+  if (parsed.data.categoria_id) {
+    const { data: existe } = await supabase.from('categories').select('id').eq('id', parsed.data.categoria_id).maybeSingle()
+    if (!existe) return { error: 'Categoria não encontrada.' }
   }
 
   // Passou a ser do casal: a categoria que só esta pessoa ensinou seria uma pista.
@@ -337,7 +345,8 @@ export async function ajustarCaptura(id: string, input: AjusteCaptura): Promise<
 
   const { data, error } = await supabase
     .from('capturas')
-    .update({ ...parsed.data, ...categoria })
+    // A que a pessoa escolheu neste cartão vale; a aprendida, não
+    .update({ ...parsed.data, ...(parsed.data.categoria_id === undefined && categoria) })
     .eq('id', id)
     .eq('status', 'pendente')
     .select('id')

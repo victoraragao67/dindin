@@ -5,7 +5,8 @@ import type { ContaPendente } from '@/lib/contas/agrupar'
 import { rotear } from '@/lib/agentes/rotear'
 import { lerAudio } from '@/lib/captura/audio'
 import { receberArquivo, recusar, salvarLidos, type RespostaArquivo } from '@/lib/captura/receber'
-import { respostaDeValor } from '@/lib/cartao'
+import { respostaDoCartao } from '@/lib/captura/resposta'
+import { todayBRTStr } from '@/lib/date'
 
 /**
  * POST /api/captura/audio — ouve, transcreve e devolve os gastos para confirmar.
@@ -30,8 +31,8 @@ export async function POST(request: Request) {
     return recusar(lido.falha === 'limite' ? 429 : 502, FALHAS[lido.falha], lido.falha === 'limite' || lido.falha === 'indisponivel')
   }
 
-  // "Quanto foi?" respondido em voz alta: a reserva fica descartada
-  if (envio.respondendo && respostaDeValor(lido.transcricao)) {
+  // Conta nova na tela, ou a pergunta do cartão respondida em voz alta: a reserva fica descartada
+  if (envio.respondendo && (envio.agente === 'contas' || respostaDoCartao(envio.respondendo, lido.transcricao, envio.ctx, todayBRTStr()))) {
     return Response.json({ resposta: lido.transcricao } satisfies RespostaArquivo)
   }
 

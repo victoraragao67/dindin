@@ -182,7 +182,7 @@ export function FilaRevisar({ capturas, categorias, currentApelido, apelidos }: 
                           <Botao onClick={() => completar(c)} disabled={travado}>Editar</Botao>
                         </>
                       ) : (
-                        <Botao largo cor="var(--sage)" onClick={() => completar(c)} disabled={travado}>Completar</Botao>
+                        <Botao largo cor="var(--sage)" onClick={() => completar(c)} disabled={travado}>Editar</Botao>
                       )}
                       <Botao onClick={() => setDescartando(c.id)} disabled={travado} rotulo="Descartar">✕</Botao>
                     </div>

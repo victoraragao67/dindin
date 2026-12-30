@@ -1,4 +1,5 @@
 import { SEM_ASSUNTO, type Escopo } from './escopo'
+import { emAlgarismos } from './extenso'
 import { contemPalavra, normalizar, type CategoriaCaptura } from './texto'
 
 /**
@@ -20,7 +21,7 @@ const VAGAS = new Set((
 /** Sem números, datas, valores, palavras vagas e nomes do casal. */
 export function palavrasDe(texto: string, nomes: string[]): string[] {
   const fora = new Set(nomes.flatMap(n => normalizar(n).match(/[a-z0-9]+/g) ?? []))
-  return (normalizar(texto).match(/[a-z0-9]+/g) ?? [])
+  return (emAlgarismos(normalizar(texto)).match(/[a-z0-9]+/g) ?? [])
     .filter(p => p.length >= 3 && !/^\d/.test(p) && !SEM_ASSUNTO.has(p) && !VAGAS.has(p) && !fora.has(p))
 }
 

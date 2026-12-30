@@ -2,13 +2,15 @@
 
 import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { Escopo } from '@/lib/captura/escopo'
-import { lerCartao, proximaDivisao, textoPrivacidade } from '@/lib/cartao'
+import { lerCartao, proximaDivisao, textoPrivacidade, type Campo } from '@/lib/cartao'
 import type { DadosCasca } from '@/lib/casca'
 import { formatDate } from '@/lib/date'
 import type { Ajuste, ItemFila } from '@/lib/fila-local'
 import { formatCurrency } from '@/lib/money'
 import { conferirSoma } from '@/lib/notinha'
+import type { Controle as TelaControle } from './controles'
 import { IconeCadeado, IconeCerto } from './icones'
+import { BotaoCerto, maiuscula, Tocavel, useCampo } from './tocavel'
 
 type Props = {
   item: ItemFila
@@ -18,7 +20,9 @@ type Props = {
   perguntando: boolean
   onAjustar: (mudanca: { escopo?: Escopo; ajuste?: Ajuste }) => void
   onConfirmar: (gasto: NovoGastoInput) => void
-  onCompletar: () => void
+  onEditar: () => void
+  /** Os controles de cada campo, quando já carregaram */
+  Controle: typeof TelaControle | undefined
   onDescartar: () => void
   onDesfazer: () => void
   onTentar: () => void
@@ -31,15 +35,17 @@ type Props = {
 }
 
 export function CartaoGasto({
-  item, dados, semRede, perguntando, onAjustar, onConfirmar, onCompletar, onDescartar, onDesfazer, onTentar, onVerNotinha, onRachar, conta, children,
+  item, dados, semRede, perguntando, onAjustar, onConfirmar, onEditar, Controle, onDescartar, onDesfazer, onTentar, onVerNotinha, onRachar, conta, children,
 }: Props) {
+  const cartao = lerCartao(item, dados)
+  const { caixa, campo, tocado, tocar, fechar } = useCampo(cartao.faltam)
   const fim = item.feito === 'descartada' || item.decisao?.tipo === 'descartar' ? 'Descartado. Nada foi registrado.'
     : item.feito === 'desfeita' ? 'Desfeito. Nada ficou registrado.'
     : null
   if (fim && item.parecida && children) return <>{children}</>
   if (fim) return <p role="status" className="text-base" style={{ color: 'var(--muted)' }}>{fim}</p>
 
-  const { lido, valor, parcelas, categoria, pagador, deQuem, gasto, racha } = lerCartao(item, dados)
+  const { lido, faltam, valor, parcelas, categoria, pagador, deQuem, gasto, conferir, racha } = cartao
   const rachando = racha === 'aberto' && !!conta
   const eu = dados?.eu
   const parceiro = dados?.parceiro
@@ -47,29 +53,37 @@ export function CartaoGasto({
   const aberto = !item.feito && !item.decisao
   // Quem não escreveu não pode torná-lo só seu
   const meu = !item.autor || item.autor === eu?.id
+  const corrigir = (c: Campo) => (aberto && dados && !faltam.includes(c) ? () => tocar(c) : undefined)
+  const data = maiuscula(formatDate(new Date(`${lido.data_compra}T12:00:00-03:00`)))
   const guardado = !item.feito && (!item.enviado || item.decisao !== null)
 
   return (
     <section
+      ref={caixa}
       aria-label="Gasto para confirmar"
       className="flex flex-col gap-3.5 rounded-[22px] border p-[18px]"
       style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
     >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1.5">
-          <p
+        <div className="min-w-0">
+          <Tocavel
+            onClick={corrigir('valor')} aberto={campo === 'valor'} rotulo={`${valor !== null && formatCurrency(valor)}. Corrigir o valor`}
             className={valor === null ? 'text-xl font-semibold' : 'text-4xl font-semibold leading-none tracking-tight'}
             style={{ fontFamily: 'var(--font-fraunces), Georgia, serif' }}
           >
             {valor !== null ? formatCurrency(valor) : perguntando ? 'Anotei. Quanto foi?' : 'Falta o valor'}
-          </p>
-          <p className="text-base font-semibold">
+          </Tocavel>
+          <Tocavel
+            onClick={corrigir('categoria')} aberto={campo === 'categoria'} rotulo={`${categoria?.nome}. Corrigir a categoria`}
+            className="text-base font-semibold"
+          >
             {categoria ? categoria.nome : 'Falta a categoria'}{parcelas > 1 && ` · ${parcelas}x`}
-          </p>
+          </Tocavel>
         </div>
-        <span className="shrink-0 pt-2 text-sm first-letter:uppercase" style={{ color: 'var(--muted)' }}>
-          {formatDate(new Date(`${lido.data_compra}T12:00:00-03:00`))}
-        </span>
+        <Tocavel
+          onClick={corrigir('data')} aberto={campo === 'data'} rotulo={`${data}. Corrigir a data`}
+          className="shrink-0 text-right text-sm" style={{ color: 'var(--muted)' }}
+        >{faltam.includes('data') ? 'Falta a data' : data}</Tocavel>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +99,7 @@ export function CartaoGasto({
             <Pilula rotulo="Do casal. Tocar para mudar para só meu" onClick={aberto && meu ? () => onAjustar({ escopo: 'pessoal' }) : undefined}>
               Do casal
             </Pilula>
-            {pagador && (
+            {pagador && !faltam.includes('pagador') && (
               <Pilula
                 rotulo={`${pagador.apelido} pagou. Tocar para trocar`}
                 onClick={aberto && eu && parceiro
@@ -100,6 +114,15 @@ export function CartaoGasto({
           </>
         )}
       </div>
+
+      {aberto && campo && dados && Controle && (
+        <Controle
+          key={campo}
+          campo={campo} dados={dados} valor={valor} categoria={categoria?.id ?? null} data={lido.data_compra}
+          onEscolher={ajuste => { fechar(); onAjustar({ ajuste }) }}
+          onFechar={tocado ? fechar : undefined}
+        />
+      )}
 
       {item.tipo === 'foto' && (
         <div>
@@ -127,14 +150,18 @@ export function CartaoGasto({
         </div>
       ) : item.parecida && children ? null : (
         <>
+          {aberto && conferir && !campo && <p role="status" className="text-base font-semibold">{conferir}</p>}
           {aberto && !rachando && (
             <div className="flex gap-2">
-              {gasto ? (
-                <BotaoPrincipal onClick={() => onConfirmar(gasto)}>Certo</BotaoPrincipal>
-              ) : (
-                <BotaoPrincipal onClick={onCompletar} desligado={!item.enviado}>Completar</BotaoPrincipal>
+              {/* Com um campo aberto, o que foi digitado ainda não vale */}
+              {gasto && !campo && (
+                <BotaoCerto
+                  onClick={() => onConfirmar(gasto)}
+                  className="h-[50px] flex-1 rounded-[14px] text-base font-semibold text-white transition-opacity active:opacity-70"
+                  style={{ background: 'var(--acao)' }}
+                >Certo</BotaoCerto>
               )}
-              {gasto && item.enviado && <BotaoClaro onClick={onCompletar}>Editar</BotaoClaro>}
+              {item.enviado && <BotaoClaro onClick={onEditar}>Editar</BotaoClaro>}
               <BotaoClaro onClick={onDescartar}>Descartar</BotaoClaro>
             </div>
           )}
@@ -146,8 +173,7 @@ export function CartaoGasto({
                   : item.decisao?.tipo === 'desfazer' ? 'Desfazendo…'
                   : item.decisao ? 'Registrando…' : 'Guardado no aparelho. Enviando…'
                   : item.decisao ? 'Guardado no aparelho. Registro quando a internet voltar, com o app aberto.'
-                  : gasto ? 'Guardado no aparelho.'
-                  : 'Guardado no aparelho. Dá para completar quando a internet voltar.'}
+                  : 'Guardado no aparelho.'}
               </p>
               {(semRede || item.erro) && <BotaoTexto onClick={onTentar}>Tentar de novo</BotaoTexto>}
             </div>
@@ -179,18 +205,6 @@ function Pilula({ children, onClick, rotulo, escura }: {
   return onClick
     ? <button type="button" aria-label={rotulo} onClick={onClick} className={`${classe} transition-opacity active:opacity-70`} style={style}>{children}</button>
     : <span className={classe} style={style}>{children}</span>
-}
-
-function BotaoPrincipal({ children, onClick, desligado }: { children: React.ReactNode; onClick: () => void; desligado?: boolean }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={desligado}
-      className="h-[50px] flex-1 rounded-[14px] text-base font-semibold text-white transition-opacity active:opacity-70 disabled:opacity-60"
-      style={{ background: 'var(--acao)' }}
-    >{children}</button>
-  )
 }
 
 function BotaoClaro({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {

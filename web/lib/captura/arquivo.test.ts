@@ -66,8 +66,8 @@ describe('áudio', () => {
   })
 
   it('a IA completa a categoria e não troca o valor lido', async () => {
-    expect(await ouvir('45,90 no hortifruti', [g('45,90 no hortifruti', 45.9, { categoria_id: 1 })])).toEqual([['45,90 no hortifruti', 4590, 1, 'casal']])
-    expect(await ouvir('45,90 no hortifruti', [g('45,90 no hortifruti', 99, { categoria_id: 77 })])).toEqual([['45,90 no hortifruti', 4590, null, 'casal']])
+    expect(await ouvir('45,90 na joalheria', [g('45,90 na joalheria', 45.9, { categoria_id: 1 })])).toEqual([['45,90 na joalheria', 4590, 1, 'casal']])
+    expect(await ouvir('45,90 na joalheria', [g('45,90 na joalheria', 99, { categoria_id: 77 })])).toEqual([['45,90 na joalheria', 4590, null, 'casal']])
   })
 
   it('valor que não foi dito não entra', async () => {

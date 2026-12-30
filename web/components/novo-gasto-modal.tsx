@@ -72,7 +72,7 @@ export function NovoGastoModal({ open, onClose, currentApelido, apelidos, onSucc
   const rachado = !!editandoGasto?.rachado
   const titulo = isRecorrente
     ? (editando ? 'Editar recorrente' : 'Novo recorrente')
-    : captura ? 'Completar gasto' : editandoGasto ? 'Editar gasto' : 'Novo gasto'
+    : captura || editandoGasto ? 'Editar gasto' : 'Novo gasto'
 
   // ── Categorias dinâmicas ────────────────────────────────────
   const { categorias, loading: loadingCats } = useCategorias(categoriasProp)
