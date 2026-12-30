@@ -3,12 +3,9 @@
  * Entra no peso da abertura: a leitura completa está em entender.ts.
  */
 
-export const NUMERO = '(?:\\d{1,2}|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)'
-
 /** "com 3 amigos", "com uns amigos". Amigo secreto é presente. */
-const AMIGOS = new RegExp(
-  `\\b(?:com|mais|e|entre)\\s+(?:(?:[ao]s?|un?s|umas|meus?|minhas?|mais|outr[oa]s?|${NUMERO})\\s+)*amig[oa]s?\\b(?!\\s+(?:secret|ocult|invisivel))`,
-)
+// Literal de propósito: o build estraga o \\b de um new RegExp(`...`) montado com constante
+const AMIGOS = /\b(?:com|mais|e|entre)\s+(?:(?:[ao]s?|un?s|umas|meus?|minhas?|mais|outr[oa]s?|\d{1,2}|uma?|dois|duas|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+)*amig[oa]s?\b(?!\s+(?:secret|ocult|invisivel))/
 /** "racha com Ana", "dividir a conta com o Beto": o primeiro nome */
 export const VERBO = /\b(rach|divid)(?:a|ar|e|i|ir|o|ei|ou|iu|amos|imos|ando|indo)\s+(?:(?:[ao]|isso|tudo|ess[ea]|est[ea]|conta|gasto|compra)\s+){0,3}com\s+(?:[ao]s?\s+)?(?:(?:meus?|minhas?)\s+)?([a-z]+)/
 /** Quem divide a vida, e com o que se paga: não é amigo */
