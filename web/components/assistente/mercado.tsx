@@ -11,7 +11,9 @@ import { adicionar, devolver, mudar, visiveis, type ItemLista, type ListaGuardad
 import { parear, type Par } from '@/lib/mercado/parear'
 import { guardarLista, ouvirLista, sincronizarLista, type Fim } from '@/lib/mercado/sincronizar'
 import { centavosDe, GRUPOS, quantidadeDe, textoQuantidade } from '@/lib/notinha'
+import type { PersonaId } from '@/lib/agentes/registro'
 import { IconeCerto } from './icones'
+import { Claro } from './pecas'
 
 /* Tudo da lista, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
 
@@ -72,6 +74,27 @@ function useLista(usuario: string): ListaGuardada | null {
   return lista
 }
 
+/** "O que falta comprar?", com o que já está no aparelho */
+export function FaltaComprar({ usuario, onVer, onResumo }: {
+  usuario: string; onVer: () => void; onResumo: (resumo: string, quem: PersonaId) => void
+}) {
+  const lista = useLista(usuario)
+  const itens = lista && visiveis(lista).filter(i => i.status === 'falta')
+  const nunca = lista?.desde === null && !itens?.length
+  const frase = !itens ? '' : nunca ? 'Ainda não tenho a lista neste aparelho.'
+    : itens.length === 0 ? 'Nada na lista.' : `${itens.length === 1 ? 'Falta 1 item' : `Faltam ${itens.length} itens`}: ${new Intl.ListFormat('pt-BR').format(itens.map(i => i.nome))}.`
+  const avisar = useRef(onResumo)
+  avisar.current = onResumo
+  useEffect(() => { if (frase) avisar.current(frase, 'xepa') }, [frase])
+  if (!frase) return null
+  return (
+    <div role="status" className="flex flex-col gap-2.5">
+      <p className="text-base [overflow-wrap:anywhere]">{frase}</p>
+      <div><Claro onClick={onVer}>Ver a lista</Claro></div>
+    </div>
+  )
+}
+
 /* ── A lista ────────────────────────────────────────────────── */
 
 type Props = {
@@ -80,11 +103,12 @@ type Props = {
   semRede: boolean
   onFoto: (foto: File) => void
   onSemNotinha: (centavos: number, chaves: string[]) => void
+  onVerPrecos: () => void
   /** Resposta à última mensagem escrita aqui */
   children?: React.ReactNode
 }
 
-export function Mercado({ dados, onFim, semRede, onFoto, onSemNotinha, children }: Props) {
+export function Mercado({ dados, onFim, semRede, onFoto, onSemNotinha, onVerPrecos, children }: Props) {
   const eu = dados.eu.id
   const lista = useLista(eu)
   const [editando, setEditando] = useState<string | null>(null)
@@ -210,6 +234,7 @@ export function Mercado({ dados, onFim, semRede, onFoto, onSemNotinha, children 
         {itens.length > 0 && (
           <Terminar marcados={itens.filter(i => i.status === 'carrinho').map(i => i.chave)} onFoto={onFoto} onSemNotinha={onSemNotinha} />
         )}
+        <button type="button" onClick={onVerPrecos} className="min-h-[44px] shrink-0 self-start text-[15px] underline transition-opacity active:opacity-70">Ver os preços</button>
       </main>
 
       {children}

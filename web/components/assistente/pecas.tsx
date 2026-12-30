@@ -29,11 +29,12 @@ export function CampoValor({ valor, onMudar, rotulo, className = '', autoFocus }
   )
 }
 
-type Botao = { children: React.ReactNode; onClick?: () => void; desligado?: boolean; submeter?: boolean; rotulo?: string }
+type Botao = { children: React.ReactNode; onClick?: () => void; desligado?: boolean; submeter?: boolean; rotulo?: string; certo?: boolean }
 const PILULA = 'min-h-[46px] rounded-full px-4 text-[15px] font-semibold transition-opacity active:opacity-70 disabled:opacity-60'
 
-export const Escuro = ({ children, onClick, desligado, submeter }: Botao) => (
-  <button type={submeter ? 'submit' : 'button'} onClick={onClick} disabled={desligado} className={PILULA} style={{ background: 'var(--ink)', color: 'var(--card)' }}>{children}</button>
+/** `certo`: é o que "pode registrar" toca (conversa.tsx) */
+export const Escuro = ({ children, onClick, desligado, submeter, certo }: Botao) => (
+  <button type={submeter ? 'submit' : 'button'} data-certo={certo} onClick={onClick} disabled={desligado} className={PILULA} style={{ background: 'var(--ink)', color: 'var(--card)' }}>{children}</button>
 )
 export const Claro = ({ children, onClick, desligado }: Botao) => (
   <button type="button" onClick={onClick} disabled={desligado} className={`${PILULA} border`} style={CORES}>{children}</button>

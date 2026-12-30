@@ -8,6 +8,10 @@ import type { Autoria, Consulta } from './tipos'
 
 const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 
+/** Um mês dito, já normalizado: "mes passado", "novembro", "novembro de 2025" */
+export const MES_DITO = `(?:mes(?:\\s+(?:passado|anterior|retrasado))?|ultimo\\s+mes|(?:${MESES.join('|')})(?:\\s+(?:de\\s+)?20\\d\\d)?)`
+export const falaDeMes = (texto: string) => new RegExp(`\\b${MES_DITO}\\b`).test(normalizar(texto))
+
 /** Soma meses a "2026-12-01", sem fuso */
 export function somarMeses(mes: string, n: number): string {
   const [a, m] = mes.split('-').map(Number)

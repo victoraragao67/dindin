@@ -51,6 +51,8 @@ export type RespostaCasca = { destino: string; dados?: never } | { dados: DadosC
 
 export const CHAVE_TEMA = 'dindin_tema'
 /** Última escolha entre Do casal e Só meu neste aparelho */
+/** De quem é a conversa guardada neste aparelho: reserva o lugar do botão na abertura */
+export const CHAVE_CONVERSA = 'dindin_conversa'
 export const CHAVE_ESCOPO = 'dindin_escopo'
 /** Dia a partir do qual perguntar de novo das assinaturas */
 export const CHAVE_ASSINATURAS = 'dindin_assinaturas'

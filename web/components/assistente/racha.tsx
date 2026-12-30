@@ -13,6 +13,7 @@ import {
   type DivisaoCasa, type PlanoRacha, type Racha, type StatusPessoa,
 } from '@/lib/racha/dividir'
 import { lerRacha } from '@/lib/racha/entender'
+import { Assinatura } from './assinatura'
 import { CARTAO, Claro, CORES, Erro, Escuro, Texto, valorValido } from './pecas'
 
 /* Rachar com amigos e cobrar, num arquivo só carregado sob demanda (lib/agentes/registro.ts). */
@@ -165,7 +166,7 @@ export function Conta({ gasto, texto, complemento, plano, dados, botao, ocupado,
 
       {erro && <Erro>{erro}</Erro>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Escuro desligado={ocupado || !conta || !titulo.trim()} onClick={pronto}>{ocupado ? 'Rachando…' : botao}</Escuro>
+        <Escuro certo desligado={ocupado || !conta || !titulo.trim()} onClick={pronto}>{ocupado ? 'Rachando…' : botao}</Escuro>
         {children}
       </div>
     </div>
@@ -382,6 +383,7 @@ export function AReceber({ dados, onMudou }: { dados: DadosCasca; onMudou: () =>
 
   return (
     <>
+      {lista.some(l => l.racha) && <Assinatura id="dindin" />}
       {lista.map(({ racha, aviso }) => racha && (
         <section key={racha.id} aria-label="A receber" className={`${CARTAO} space-y-3`} style={CORES}>
           <h2 className="text-sm font-semibold" style={{ color: 'var(--muted)' }}>A receber</h2>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { diaDito } from '../contas/resposta'
-import { provaveis, respostaDoCartao } from './resposta'
+import { correcaoDita, provaveis, respostaDoCartao } from './resposta'
 import type { Campo } from '../cartao'
 
 const eu = { id: 'ana', apelido: 'Ana' }, parceiro = { id: 'bia', apelido: 'Bia' }
@@ -49,3 +49,13 @@ it('as mais usadas na frente, sem perder nenhuma', () => {
 
 it.each([['5', 5], ['dia 5', 5], ['todo dia dez', 10], ['vence dia 31', 28], ['dia 0', null], ['dia 5 de março', null], ['80 no mercado', null]])(
   'dia da conta: %s', (t, d) => expect(diaDito(t)).toBe(d))
+
+describe('corrigir falando', () => {
+  const corrigir = (t: string) => correcaoDita(t, { categorias, eu, parceiro }, HOJE)?.ajuste ?? null
+  it.each([
+    ['na verdade foi 45', { valor_centavos: 4500 }], ['não, foi 45,90', { valor_centavos: 4590 }], ['foi quarenta e cinco reais', { valor_centavos: 4500 }], ['era 45', { valor_centavos: 4500 }], ['é 45', { valor_centavos: 4500 }],
+    ['foi ontem', { data_compra: '2026-12-28' }], ['foi 20/12', { data_compra: '2026-12-20' }], ['é restaurante', { categoria_id: 2 }], ['e restaurante', { categoria_id: 2 }],
+    ['a Bia pagou', { pagador_id: 'bia' }], ['fui eu', { pagador_id: 'ana' }], ['na verdade a Bia pagou', { pagador_id: 'bia' }],
+  ])('%s', (t, a) => expect(corrigir(t)).toEqual(a))
+  it.each(['45', 'mercado', 'paguei 45', 'e 30', 'e 30 no uber', 'foi 45 no mercado', 'e restaurante?', 'foi bom', 'na verdade', 'a Bia pagou 40'])('outra mensagem: %s', t => expect(corrigir(t)).toBeNull())
+})

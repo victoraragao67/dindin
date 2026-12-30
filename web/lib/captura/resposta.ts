@@ -81,6 +81,27 @@ export function respostaDoCartao(faltam: Campo[], texto: string, { categorias, e
   return null
 }
 
+const CORRIGE = /^(?:(?:nao|ops|opa|errei|corrig\w+|quer dizer|digo|alias|na verdade)[\s,.:]+)+/
+
+/**
+ * "Na verdade foi 45", "foi ontem", "é restaurante", "a Bia pagou": muda um
+ * campo do último cartão, mesmo que ele não pergunte nada. Sem uma palavra de
+ * correção ("45", "mercado"), é outra mensagem.
+ */
+export function correcaoDita(texto: string, ctx: Contexto, hoje: string): RespostaCampo | null {
+  if (/\?\s*$/.test(texto)) return null
+  const t = normalizar(texto).trim()
+  const dito = t.replace(CORRIGE, '').replace(/[\s,]+na verdade[.!]*$/, '')
+  const resto = dito.replace(/^(?:era|eram|custou|deu|para|pra)\s+/, 'foi ')
+  if (dito === t && !/^(?:foi|fui|foram|e)\s/.test(resto)) {
+    // "Paguei 45" é um gasto novo; "a Bia pagou", não
+    return /\b(?:pagou|paguei)\b/.test(t) ? respostaDoCartao(['pagador'], t, ctx, hoje) : null
+  }
+  // "E 30" soma outro gasto; "é 30" corrige
+  if (/^e\s.*\d/.test(emAlgarismos(t)) && !/^\s*é/i.test(texto.normalize('NFC'))) return null
+  return respostaDoCartao(['valor', 'categoria', 'pagador', 'data'], resto, ctx, hoje)
+}
+
 /** As que o casal mais usa primeiro; as outras na ordem de sempre. */
 export function provaveis<C extends { id: number }>(categorias: C[], usadas: number[] = []): C[] {
   const peso = (c: C) => (usadas.includes(c.id) ? usadas.indexOf(c.id) : usadas.length)

@@ -1,22 +1,37 @@
-/** Os agentes que já existem. Um novo entra aqui, com a tela carregada sob demanda. */
+/**
+ * As telas do assistente, e quem fala na conversa. São coisas diferentes: a
+ * Xepa assina respostas na conversa e também cuida da tela Mercado.
+ */
+
+export type PersonaId = 'dindin' | 'boleto' | 'xepa'
+
+/** `cor` é o fundo da inicial (texto branco); `tinta`, o nome, que clareia no modo escuro */
+export const PERSONAS: Record<PersonaId, { nome: string; funcao: string; cor: string; tinta: string }> = {
+  dindin: { nome: 'DinDin', funcao: '',        cor: '#46694B', tinta: 'var(--dindin)' },
+  boleto: { nome: 'Boleto', funcao: 'Contas',  cor: '#1F5F5B', tinta: 'var(--boleto)' },
+  xepa:   { nome: 'Xepa',   funcao: 'Mercado', cor: '#A04632', tinta: 'var(--xepa)' },
+}
 
 export type AgenteId = 'dindin' | 'contas' | 'mercado' | 'precos'
 
 export type Agente = {
   id: AgenteId
   nome: string
-  /** Fundo da aba ativa e do nome no cartão; o texto por cima é branco */
+  /** Fundo do botão ativo; o texto por cima é branco */
   cor: string
   /** Exemplo dentro do campo */
   dica: string
 }
 
 export const AGENTES: Agente[] = [
-  { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: 'Pergunte ou registre' },
+  { id: 'dindin',  nome: 'Conversa', cor: '#46694B', dica: 'Pergunte ou registre' },
   { id: 'contas',  nome: 'Contas',  cor: '#1F5F5B', dica: 'Veio 92,50' },
   { id: 'mercado', nome: 'Mercado', cor: '#A04632', dica: 'Acabou o detergente' },
   { id: 'precos',  nome: 'Preços',  cor: '#7A5A12', dica: 'Quanto estava o café?' },
 ]
+
+/** Preços abre pela resposta e pela tela Mercado: não tem botão */
+export const TELAS = AGENTES.filter(a => a.id !== 'precos')
 
 export const agente = (id: AgenteId) => AGENTES.find(a => a.id === id)!
 
@@ -47,6 +62,11 @@ export type ModuloPerguntas = Awaited<ReturnType<typeof carregarPerguntas>>
 export const carregarRacha = () => import(/* webpackChunkName: "racha" */ '@/components/assistente/racha')
 
 export type ModuloRacha = Awaited<ReturnType<typeof carregarRacha>>
+
+/** O que vem depois da primeira pintura: conversa de antes, apresentações e entradas */
+export const carregarHistorico = () => import(/* webpackChunkName: "historico" */ '@/components/assistente/historico')
+
+export type ModuloHistorico = Awaited<ReturnType<typeof carregarHistorico>>
 
 /** "?agente=mercado" → mercado; qualquer outra coisa é a conversa */
 export const agenteDaBusca = (busca: string): AgenteId =>

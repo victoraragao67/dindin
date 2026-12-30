@@ -19,7 +19,7 @@ const TEMA = `try{var t=localStorage.getItem('${CHAVE_TEMA}');if(t)document.docu
  * A página é montada no build, depois de os arquivos existirem.
  */
 const PASTA = join(process.cwd(), '.next', 'static', 'chunks')
-const SOB_DEMANDA = existsSync(PASTA) ? readdirSync(PASTA).filter(f => /^(?:avisos|contas|controles|envio|fala|mercado|notinha|ouvindo|perguntas|precos|racha)\.[\w-]+\.js$/.test(f)) : []
+const SOB_DEMANDA = existsSync(PASTA) ? readdirSync(PASTA).filter(f => /^(?:avisos|contas|controles|envio|fala|historico|mercado|notinha|ouvindo|perguntas|precos|racha)\.[\w-]+\.js$/.test(f)) : []
 
 export default function AssistentePage() {
   return (

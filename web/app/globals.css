@@ -39,6 +39,9 @@ html {
   --muted: #5E554D;
   --acao:  #46694B;
   --precos: #7A5A12;
+  --dindin: #46694B;
+  --boleto: #1F5F5B;
+  --xepa:  #A04632;
   --ok:    #3B5A40;
   --erro:  #A8432C;
 }
@@ -46,6 +49,9 @@ html {
   --muted: #A9B6C8;
   --ok:    #6ee7b7;
   --precos: #E0B95A;
+  --dindin: #8FBF95;
+  --boleto: #6FC2BC;
+  --xepa:  #F09A82;
   --erro:  #fca5a5;
 }
 

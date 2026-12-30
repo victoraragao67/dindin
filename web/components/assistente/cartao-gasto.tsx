@@ -60,6 +60,7 @@ export function CartaoGasto({
   return (
     <section
       ref={caixa}
+      data-cartao={item.id}
       aria-label="Gasto para confirmar"
       className="flex flex-col gap-3.5 rounded-[22px] border p-[18px]"
       style={{ background: 'var(--card)', borderColor: 'var(--border)' }}

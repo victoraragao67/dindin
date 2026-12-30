@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { agente as dadosDo, agenteDaBusca, carregarContas, carregarMercado, carregarPerguntas, carregarPrecos, carregarRacha, type AgenteId, type ModuloContas, type ModuloMercado, type ModuloPerguntas, type ModuloPrecos, type ModuloRacha } from '@/lib/agentes/registro'
+import { agente as dadosDo, agenteDaBusca, carregarContas, carregarHistorico, carregarMercado, carregarPerguntas, carregarPrecos, carregarRacha, type AgenteId, type ModuloContas, type ModuloHistorico, type ModuloMercado, type ModuloPerguntas, type ModuloPrecos, type ModuloRacha, type PersonaId } from '@/lib/agentes/registro'
+import { quemSeApresenta } from '@/lib/agentes/apresentar'
+import { confirmaDito, impede, papoEsperando, qualVale, semBotao, type Esperando } from '@/lib/agentes/confirmar'
 import { rotear } from '@/lib/agentes/rotear'
 import type { NovoGastoInput } from '@/app/(app)/actions'
 import type { CapturaInitial, NovoGastoModal as ModalTipo } from '@/components/novo-gasto-modal'
@@ -14,8 +16,8 @@ import { normalizar, numerosDoTexto } from '@/lib/captura/texto'
 import { mencionaRacha } from '@/lib/racha/mencao'
 import { camposPendentes } from '@/lib/captura/regra'
 import { divisaoDe, lerCartao, textoPrivacidade, type Campo } from '@/lib/cartao'
-import { respostaDoCartao } from '@/lib/captura/resposta'
-import { CHAVE_ESCOPO, CHAVE_TEMA, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
+import { correcaoDita, respostaDoCartao } from '@/lib/captura/resposta'
+import { CHAVE_CONVERSA, CHAVE_ESCOPO, CHAVE_TEMA, tempoDesde, type DadosCasca, type RespostaCasca } from '@/lib/casca'
 import { todayBRTStr } from '@/lib/date'
 import {
   apiFila, compraAberta, corrigirNaRede, filaLocal, guardarDados, itemDoServidor, lerUltimosDados, listaPendente, naoEnviado, novoItem, refinarFila, resolvidosFora,
@@ -24,6 +26,7 @@ import {
 import { formatCurrency } from '@/lib/money'
 import { paraCampo, textoDaNotinha, type Correcao } from '@/lib/notinha'
 import { criarSincronizador } from '@/lib/sincronizador'
+import { Assinatura, ouvirAssinatura } from './assinatura'
 import { CartaoGasto } from './cartao-gasto'
 import { Compositor } from './compositor'
 import { FaixaAgentes } from './faixa-agentes'
@@ -33,6 +36,7 @@ import type { AvisosGasto as TelaAvisos } from './avisos-gasto'
 import type { Controle as TelaControle } from './controles'
 import type { Notinha as TelaNotinha } from './notinha'
 import type { Ouvindo as TelaOuvindo } from './ouvindo'
+import type { Assunto } from './perguntas'
 
 type ModalProps = Parameters<typeof ModalTipo>[0]
 type Formulario = { Modal: ComponentType<ModalProps>; captura?: CapturaInitial; item?: ItemFila }
@@ -54,7 +58,10 @@ const AVISO_LISTA_MS = 5000
 const TENTAR_DE_NOVO_MS = 30_000
 /** De quanto em quanto tempo o "há X min" é refeito */
 const RELOGIO_MS = 30_000
+/** Até aqui do fim, a conversa acompanha o que chega */
+const PERTO_DO_FIM_PX = 120
 let jaMediu = false
+const temAnterior = (usuario: string) => { try { return localStorage.getItem(CHAVE_CONVERSA) === usuario } catch { return false } }
 
 export function Conversa() {
   const router = useRouter()
@@ -84,6 +91,10 @@ export function Conversa() {
   const [perguntas, setPerguntas] = useState<ModuloPerguntas | null>(null)
   const [racha, setRacha] = useState<ModuloRacha | null>(null)
   const [fala, setFala] = useState<{ Tela: typeof TelaFala } | null>(null)
+  const [historico, setHistorico] = useState<ModuloHistorico | null>(null)
+  /** Resolvidos na abertura passada, que saem da fila agora. null = ainda lendo o aparelho */
+  const [idos, setIdos] = useState<ItemFila[] | null>(null)
+  const [naLista, setNaLista] = useState(0)
   const [avisos, setAvisos] = useState<{ Tela: typeof TelaAvisos } | null>(null)
   const [controles, setControles] = useState<{ Tela: typeof TelaControle } | null>(null)
   /** Conta nova sendo conferida: o texto que a pessoa escreveu */
@@ -91,6 +102,14 @@ export function Conversa() {
   const [falas, setFalas] = useState<Fala[]>([])
   /** Conferências deixadas para depois nesta abertura */
   const [depois, setDepois] = useState<string[]>([])
+  const caixa = useRef<HTMLElement>(null)
+  const lugar = useRef<HTMLDivElement>(null)
+  /** Lendo o que veio antes: mensagem nova não puxa a tela */
+  const noFim = useRef(true)
+  const topo = useRef(0)
+  const [longe, setLonge] = useState(false)
+  /** Função e filtros da última pergunta: some ao registrar um gasto, ou em 10 minutos */
+  const assunto = useRef<Assunto | null>(null)
   // Chegou à aba por aqui: voltar para a conversa é voltar no histórico
   const empurrou = useRef(false)
   const fechando = useRef(new Set<string>())
@@ -217,6 +236,9 @@ export function Conversa() {
 
   const abrirAgente = useCallback((id: AgenteId) => {
     setAgente(id)
+    noFim.current = true
+    topo.current = 0
+    setLonge(false)
     setFalas(l => l.filter(f => f.agente === 'dindin'))
     if (id === 'mercado') {
       carregarMercado().then(setMercado).catch(() => setAviso('Não consegui abrir a lista. Tente de novo com internet.'))
@@ -281,8 +303,10 @@ export function Conversa() {
     return () => clearTimeout(t)
   }, [avisoDaLista])
 
-  // Compra registrada: sem notinha, saem os marcados; com notinha, a pessoa confere
   const euId = dados?.eu.id
+  useEffect(() => (euId && historico ? historico.vigiarLista(euId, setNaLista) : undefined), [euId, historico])
+
+  // Compra registrada: sem notinha, saem os marcados; com notinha, a pessoa confere
   const conferir = itens.find(i => compraAberta(i) && i.compra!.notinha && !depois.includes(i.id))
   useEffect(() => {
     if (!euId) return
@@ -303,6 +327,7 @@ export function Conversa() {
     setPronto(true)
     void carregarEnvio().then(setEnvio).catch(() => {})
     void carregarFala().catch(() => {})
+    void carregarHistorico().then(setHistorico).catch(() => {})
     if (podeGravar()) {
       setGrava(true)
       // Já baixado quando a pessoa tocar
@@ -328,10 +353,12 @@ export function Conversa() {
     }
 
     ;(async () => {
+      let saindo: ItemFila[] = []
       try {
         const guardados = await lerUltimosDados()
         if (guardados) { usar(guardados); setAgora(Date.now()) }
-        const feitos = (await mostrar()).filter(i => i.feito && !compraAberta(i)).map(i => i.id)
+        saindo = (await mostrar()).filter(i => i.feito && !compraAberta(i))
+        const feitos = saindo.map(i => i.id)
         for (const id of feitos) await filaLocal.apagar(id)
         // O último retrato do servidor ainda contava estes como pendentes
         if (guardados && feitos.length) {
@@ -343,6 +370,7 @@ export function Conversa() {
       } catch (err) {
         console.error('[casca] aparelho:', err)
       }
+      setIdos(saindo)
       sincronizar(true)
       if (querFormulario) void abrirFormulario()
     })()
@@ -386,6 +414,13 @@ export function Conversa() {
   const daConversa = itens.filter(i => !i.autor)
   const ultimo = daConversa[daConversa.length - 1]
 
+  // Sempre os de agora: um áudio leva segundos para voltar
+  const esperando = useRef<Esperando[]>([])
+  esperando.current = [...daConversa, ...doServidor].filter(i => !i.feito && !i.decisao).map(i => {
+    const { faltam, racha } = lerCartao(i, dados)
+    return { id: i.id, faltam, parecida: !!i.parecida, racha: racha === 'aberto' }
+  })
+
   // Gastos e respostas na ordem em que foram escritos
   const linha = [
     ...daConversa.map((item, k) => ({ em: item.criadoEm, item, comBalao: daConversa[k - 1]?.grupo !== item.grupo, fala: null })),
@@ -395,7 +430,11 @@ export function Conversa() {
   const naTela = linha.length + envios.length
   // A falha ganha botões embaixo: rola até eles
   const parados = envios.filter(e => !e.enviando).length
-  useEffect(() => { if (naTela) fim.current?.scrollIntoView({ block: 'end' }) }, [agente, naTela, parados])
+  const irAoFim = () => fim.current?.scrollIntoView({ block: 'end' })
+  // Na abertura, espera saírem os já resolvidos: eles não puxam a tela
+  const arrumado = !!idos
+  // `fala`: a primeira resposta só é desenhada quando o arquivo dela chega
+  useEffect(() => { if (arrumado && naTela && noFim.current) irAoFim() }, [agente, arrumado, fala, naTela, parados])
 
   /* ── Ações ──────────────────────────────────────────────────── */
 
@@ -408,8 +447,17 @@ export function Conversa() {
     return respostaDoCartao(faltamEm(i), texto, d ?? { categorias: [], eu: { id: '', apelido: '' }, parceiro: null }, todayBRTStr())
   }
 
+  /** "Na verdade foi 45": muda o último cartão, se ele ainda espera o "Certo" */
+  const correcaoPara = (i: ItemFila | undefined, texto: string) => {
+    const d = dadosRef.current
+    return i && d && !i.feito && !i.decisao && !i.parecida && !continua(texto) ? correcaoDita(texto, d, todayBRTStr()) : null
+  }
+  /** "E restaurante", logo depois de uma resposta */
+  const continua = (texto: string) => !!perguntas && !!dadosRef.current && perguntas.continuaAssunto(texto, dadosRef.current, assunto.current)
+
   /** Áudio ou foto. O arquivo fica na memória até ser lido ou descartado. */
   async function mandarArquivo(e: EnvioLocal) {
+    noFim.current = true
     const usuario = dadosRef.current?.eu.id
     if (!usuario) return
     setAviso('')
@@ -431,13 +479,15 @@ export function Conversa() {
     try {
       if ('resposta' in r.ok) {
         const alvo = (await filaLocal.listar(usuario)).find(i => i.id === e.respondendo?.id)
-        const resposta = respostaPara(alvo, r.ok.resposta)
+        const resposta = respostaPara(alvo, r.ok.resposta) ?? correcaoPara(alvo, r.ok.resposta)
         if (e.agente === 'contas') await responder(r.ok.resposta, 'contas')
         else if (alvo && resposta) await ajustar(alvo, { ajuste: resposta.ajuste, ...resposta.sinal })
+        // Já registrado: a conversa diz isso, ou entende que era outra coisa
+        else if (alvo?.feito === 'confirmada') await responder(r.ok.resposta, 'dindin')
         // Resolvida enquanto o áudio era lido: o que foi dito não se perde
         else if (campo.current && !campo.current.value) campo.current.value = r.ok.resposta
       } else if ('fala' in r.ok) {
-        await responder(r.ok.fala, e.agente)
+        await responder(r.ok.fala, e.agente, e.alvo ?? null)
       } else {
         const criadoEm = Date.now()
         for (const [k, g] of Array.from(r.ok.gastos.entries())) {
@@ -462,7 +512,9 @@ export function Conversa() {
     escopo: compra ? 'casal' : escopo,
     respondendo: tipo !== 'audio' ? null
       : agente === 'contas' ? (rascunho !== null ? { id: '', faltam: [] } : null)
-      : agente === 'dindin' && ultimo && faltamEm(ultimo).length ? { id: ultimo.id, faltam: faltamEm(ultimo) } : null,
+      : agente === 'dindin' && ultimo && (ultimo.feito === 'confirmada' || (!ultimo.feito && !ultimo.decisao))
+        ? { id: ultimo.id, faltam: faltamEm(ultimo), corrigir: true } : null,
+    alvo: esperando.current.length === 1 ? esperando.current[0].id : undefined,
     enviando: true, erro: null, tentar: true,
   })
 
@@ -539,9 +591,44 @@ export function Conversa() {
   /** Fora da conversa só a última resposta fica à vista; na conversa, todas. */
   const naAba = (l: Fala[], a: AgenteId) => (a === 'dindin' ? l : l.filter(f => f.agente !== a))
 
+  function dizer(aba: AgenteId, f: Pick<Fala, 'tipo'> & Partial<Fala>) {
+    noFim.current = true
+    if (!historico) carregarHistorico().then(setHistorico).catch(() => {})
+    setFalas(l => [...naAba(l, aba), { id: crypto.randomUUID(), em: Date.now(), agente: aba, texto: '', ...f }])
+  }
+  useEffect(() => ouvirAssinatura(id => dizer(agente, { tipo: 'apresentar', personas: [id] })))
+
+  /** O que foi respondido, para o histórico do aparelho */
+  const resumir = (id: string) => (resumo: string, quem: PersonaId) => setFalas(l => (
+    l.some(f => f.id === id && (f.resumo !== resumo || f.quem !== quem)) ? l.map(f => (f.id === id ? { ...f, resumo, quem } : f)) : l
+  ))
+
+  /**
+   * "Pode registrar" toca no botão do cartão: racha, correções e conferência
+   * valem como estão na tela. `alvo`: o gasto que esperava quando a pessoa falou.
+   */
+  function confirmar(texto: string, alvo?: string | null) {
+    limpar()
+    const [um] = esperando.current
+    // "Ponho mesmo assim?" é outra pergunta, feita depois
+    const outra = linha[linha.length - 1]?.fala?.tipo === 'privada' || (alvo !== undefined && alvo !== um.id)
+    const cartao = document.querySelector(`[data-cartao="${um.id}"]`)
+    const botao = cartao?.querySelector<HTMLButtonElement>('[data-certo]')
+    const motivo = impede(esperando.current) ?? (outra || !cartao ? qualVale(1) : !botao || botao.disabled ? semBotao(um) : null)
+    if (motivo) return dizer('dindin', { tipo: 'espera', texto, resumo: motivo, quem: 'dindin' })
+    botao!.click()
+  }
+
   /** Vai para o agente certo sem a pessoa escolher. Sem saber quem é, tudo é gasto: nada se perde. */
-  async function responder(texto: string, aba: AgenteId): Promise<void> {
+  async function responder(texto: string, aba: AgenteId, alvo?: string | null): Promise<void> {
     const d = dadosRef.current
+    noFim.current = true
+    const personas = quemSeApresenta(texto)
+    if (personas) {
+      limpar()
+      return dizer(aba, { tipo: 'apresentar', texto, personas })
+    }
+    if (aba === 'dindin' && esperando.current.length && confirmaDito(texto) && !contas?.contaConfere()) return confirmar(texto, alvo)
     // Conta nova na tela: "dia 5" e "mercado" são dela
     if (aba === 'contas' && rascunho !== null && contas?.responderRascunho(texto)) return limpar()
     if (d?.contas?.length && (aba === 'dindin' || aba === 'contas')) {
@@ -557,6 +644,15 @@ export function Conversa() {
       limpar()
       return void await decidir(ultimo, { racha: { texto } })
     }
+    if (aba === 'dindin' && continua(texto)) {
+      limpar()
+      return perguntar(texto)
+    }
+    // Já foi registrado: não muda sozinho
+    if (d && aba === 'dindin' && ultimo?.feito === 'confirmada' && correcaoDita(texto, d, todayBRTStr())) {
+      limpar()
+      return dizer(aba, { tipo: 'registrado', texto, alvo: ultimo.id })
+    }
     const destino = d ? rotear(texto, aba, d.categorias, d.parceiro?.apelido) : 'registro'
     if (destino === 'registro') return registrar(texto)
     limpar()
@@ -565,14 +661,17 @@ export function Conversa() {
       return trocar('contas')
     }
     if (destino === 'pergunta') return perguntar(texto)
-    const fala: Fala = { id: crypto.randomUUID(), texto, em: Date.now(), agente: aba, tipo: destino }
-    if (destino === 'lista') return porNaLista(fala, false)
-    setFalas(l => [...naAba(l, aba), fala])
+    if (destino === 'lista') return porNaLista({ id: crypto.randomUUID(), texto, em: Date.now(), agente: aba, tipo: destino }, false)
+    const espera = destino === 'papo' && esperando.current.length ? papoEsperando(texto, esperando.current, aba === 'dindin') : null
+    if (espera) return dizer(aba, { tipo: 'espera', texto, resumo: espera, quem: 'dindin' })
+    if (destino === 'falta_lista') carregarMercado().then(setMercado).catch(() => {})
+    if (destino === 'falta_contas') carregarContas().then(setContas).catch(() => {})
+    dizer(aba, { tipo: destino, texto })
   }
 
   /** A resposta é alta: aparece sempre na conversa, que é a tela inteira. */
   function perguntar(texto: string) {
-    setFalas(l => [...l, { id: crypto.randomUUID(), texto, em: Date.now(), agente: 'dindin', tipo: 'pergunta' }])
+    dizer('dindin', { tipo: 'pergunta', texto })
     carregarPerguntas().then(setPerguntas).catch(() => setAviso('Não consegui responder. Tente de novo com internet.'))
     irParaConversa()
   }
@@ -581,7 +680,8 @@ export function Conversa() {
     if (!texto) return
 
     // "Anotei. Quanto foi?" → a resposta completa a mesma anotação
-    const resposta = agente === 'dindin' && respostaPara(ultimo, texto)
+    // "Quem é você?" não responde ao cartão: ele continua esperando
+    const resposta = agente === 'dindin' && !quemSeApresenta(texto) && !confirmaDito(texto) && (respostaPara(ultimo, texto) ?? correcaoPara(ultimo, texto))
     if (ultimo && resposta) {
       if (await ajustar(ultimo, { ajuste: resposta.ajuste, ...resposta.sinal })) limpar()
       return
@@ -590,6 +690,7 @@ export function Conversa() {
   }
 
   async function registrar(texto: string) {
+    noFim.current = true
     const agoraMs = Date.now()
     const usuario = dadosRef.current?.eu.id ?? null
     const grupo = crypto.randomUUID()
@@ -631,6 +732,7 @@ export function Conversa() {
   /** Muda o item e sobe. O que veio do servidor entra na fila no primeiro toque. */
   async function decidir(item: ItemFila, mudanca: Partial<ItemFila>): Promise<boolean> {
     const { decisao } = mudanca
+    if (decisao?.tipo === 'confirmar') assunto.current = null
     if (decisao?.tipo === 'confirmar' && decisao.corrigiu === undefined) {
       mudanca = { ...mudanca, decisao: { ...decisao, corrigiu: lerCartao(item, dadosRef.current).corrigiu } }
     }
@@ -711,7 +813,7 @@ export function Conversa() {
   const parceiro = dados?.parceiro?.apelido
   const exemplos = [parceiro ? 'Quanto a gente se deve?' : 'Meus últimos gastos', 'Quanto eu gastei este mês?', '60 na academia, só meu']
   const Modal = formulario?.Modal
-  const naLista = agente === 'mercado'
+  const noMercado = agente === 'mercado'
   const Falar = fala?.Tela
   const cartaoDaFala = (fala: Fala) => Falar && (
     <Falar
@@ -724,15 +826,33 @@ export function Conversa() {
       onDispensar={() => setFalas(l => l.filter(f => f.id !== fala.id))}
       onDesfazer={() => {
         if (!dados) return
+        if (fala.tipo === 'registrado') {
+          const alvo = itens.find(i => i.id === fala.alvo)
+          if (alvo?.feito === 'confirmada') void decidir(alvo, { feito: null, decisao: { tipo: 'desfazer' } })
+          return setFalas(l => l.map(f => (f.id === fala.id ? { ...f, desfeita: true, resumo: 'Desfiz o gasto.' } : f)))
+        }
         void carregarMercado()
           .then(m => m.tirarDaLista(dados.eu.id, (fala.novos ?? []).map(n => n.nome)))
           .then(() => { setFalas(l => l.map(f => (f.id === fala.id ? { ...f, desfeita: true } : f))); sincronizar(false) })
           .catch(() => setAviso('Não consegui desfazer. Tente de novo.'))
       }}
-      onVerLista={naLista ? undefined : () => trocar('mercado')}
+      onVerLista={noMercado ? undefined : () => trocar('mercado')}
     >
       {fala.tipo === 'pergunta' && dados && perguntas && (
-        <perguntas.Resposta id={fala.id} texto={fala.texto} dados={dados} onMudou={() => sincronizar(true)} onPerguntar={perguntar} />
+        <perguntas.Resposta
+          id={fala.id} texto={fala.texto} dados={dados} onMudou={() => sincronizar(true)} onPerguntar={perguntar}
+          assunto={assunto} podeRolar={() => noFim.current} onVerPrecos={() => trocar('precos')} onResumo={resumir(fala.id)}
+        />
+      )}
+      {fala.tipo === 'apresentar' && historico && (
+        <historico.Apresentacoes quem={fala.personas!} casal={!!parceiro} onDizer={t => void responder(t, agente)} onResumo={resumir(fala.id)} />
+      )}
+      {fala.tipo === 'papo' && historico && <historico.Papo texto={fala.texto} onResumo={resumir(fala.id)} />}
+      {fala.tipo === 'falta_lista' && mercado && dados && (
+        <mercado.FaltaComprar usuario={dados.eu.id} onVer={() => trocar('mercado')} onResumo={resumir(fala.id)} />
+      )}
+      {fala.tipo === 'falta_contas' && contas && dados && (
+        <contas.ContasQueFaltam dados={dados} hoje={todayBRTStr()} onVer={() => trocar('contas')} onResumo={resumir(fala.id)} />
       )}
     </Falar>
   )
@@ -773,9 +893,9 @@ export function Conversa() {
         ><IconePainel />Painel</a>
       </header>
 
-      <FaixaAgentes atual={agente} onTrocar={trocar} />
+      <FaixaAgentes atual={agente} contagem={{ contas: dados?.contas?.length, mercado: naLista }} onTrocar={trocar} />
 
-      {naLista ? (dados && mercado ? (
+      {noMercado ? (dados && mercado ? (
         <mercado.Mercado
           dados={dados}
           semRede={semRede}
@@ -786,6 +906,7 @@ export function Conversa() {
           }}
           onFoto={foto => void fotografar(foto, true)}
           onSemNotinha={(centavos, chaves) => void semNotinha(centavos, chaves)}
+          onVerPrecos={() => trocar('precos')}
         >
           {respostas}
         </mercado.Mercado>
@@ -804,8 +925,31 @@ export function Conversa() {
           {respostas}
         </>
       ) : (
-      <main className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 pb-4 pt-1">
+      <main
+        ref={caixa}
+        onScroll={e => {
+          const c = e.currentTarget
+          const subiu = c.scrollTop < topo.current
+          topo.current = c.scrollTop
+          const l = c.scrollHeight - c.scrollTop - c.clientHeight > PERTO_DO_FIM_PX
+          // Só quem rola para cima sai do fim: histórico que entra e cartão que cresce não contam
+          if (l && !subiu) return
+          noFim.current = !l
+          setLonge(l)
+        }}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-4 pt-1 [overflow-anchor:none]"
+      >
+        {historico && dados && idos && (
+          <historico.Historico
+            dados={dados} itens={itens} idos={idos} falas={falas} caixa={caixa} lugar={lugar}
+            onRepetir={t => void responder(t, 'dindin')} onApagou={() => setFalas([])}
+          />
+        )}
+        {/* A tela de sempre, com a altura inteira: a conversa de antes fica acima dela */}
+        <div className="flex min-h-full shrink-0 flex-col gap-3.5">
         {dados && <Saldo dados={dados} agora={agora} />}
+        {/* "Ver conversa anterior", de historico.tsx. A altura já fica reservada: nada desce quando ele chega */}
+        {dados && <div ref={lugar} className="-my-2 empty:hidden" style={temAnterior(dados.eu.id) ? { display: 'block', minHeight: 44 } : undefined} />}
         {dados && contas && <contas.ContasPendentes dados={dados} quem={quem(dados.eu.id)} />}
         {dados && racha && <racha.AReceber dados={dados} onMudou={() => sincronizar(true)} />}
 
@@ -854,6 +998,7 @@ export function Conversa() {
                 style={{ background: 'var(--acao)' }}
               >{item.mensagem}</p>
             )}
+            {'comBalao' in l && l.comBalao && <Assinatura id="dindin" />}
             {cartao(item)}
             {compraAberta(item) && item.compra!.notinha && (
               <button
@@ -863,11 +1008,29 @@ export function Conversa() {
                 style={{ background: 'var(--card)', borderColor: 'var(--border)' }}
               >Conferir a lista</button>
             )}
+            {historico && dados && daConversa.filter(i => i.grupo === item.grupo).pop() === item && (
+              <historico.Entrada
+                itens={daConversa.filter(i => i.grupo === item.grupo)} dados={dados} naLista={naLista}
+                esperando={[...itens, ...doServidor].some(i => !i.feito)}
+                onTela={trocar} onApareceu={() => { if (noFim.current) irAoFim() }}
+              />
+            )}
           </div>
         ))}
         {envios.map(envioNaTela)}
         <div ref={fim} />
+        </div>
       </main>
+      )}
+      {longe && agente === 'dindin' && (
+        <div className="relative z-10 h-0">
+          <button
+            type="button"
+            onClick={() => { noFim.current = true; irAoFim() }}
+            className="absolute bottom-2 left-1/2 min-h-[44px] -translate-x-1/2 whitespace-nowrap rounded-full px-4 text-[15px] font-semibold shadow-md transition-opacity active:opacity-70"
+            style={{ background: 'var(--ink)', color: 'var(--card)' }}
+          >Ir para o fim</button>
+        </div>
       )}
 
       {aviso && <p role="alert" className="px-5 pb-2 text-sm" style={{ color: 'var(--erro)' }}>{aviso}</p>}
@@ -877,7 +1040,7 @@ export function Conversa() {
         pronto={pronto}
         dica={agente === 'contas' && !temContas ? 'Água vence dia 5, uns 80'
           : agente === 'dindin' && escopo === 'pessoal' ? '60 na academia' : dadosDo(agente).dica}
-        rotulo={naLista ? 'O que falta em casa' : agente === 'contas' ? 'Resposta ou conta nova' : 'Gasto ou pergunta'}
+        rotulo={noMercado ? 'O que falta em casa' : agente === 'contas' ? 'Resposta ou conta nova' : 'Gasto ou pergunta'}
         escopo={agente === 'dindin' ? escopo : null}
         onEscopo={trocarEscopo}
         onEnviar={enviar}
@@ -886,7 +1049,7 @@ export function Conversa() {
           // Sem o que envia, o áudio gravado se perderia
           Promise.all([carregarOuvindo(), carregarEnvio()]).then(([m]) => setOuvindo({ Tela: m.Ouvindo })).catch(() => semMicrofone('Não consegui abrir o gravador. Pode digitar aqui.'))
         } : undefined}
-        onFoto={dados ? foto => void fotografar(foto, naLista && escopo === 'casal') : undefined}
+        onFoto={dados ? foto => void fotografar(foto, noMercado && escopo === 'casal') : undefined}
       />
 
       {ouvindo && (

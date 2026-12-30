@@ -21,7 +21,9 @@ export type EnvioLocal = {
   /** Foto pedida em "Terminei a compra" */
   compra: boolean
   /** Cartão que perguntava algo quando a pessoa gravou, e o que faltava nele */
-  respondendo: { id: string; faltam: Campo[] } | null
+  respondendo: { id: string; faltam: Campo[]; corrigir?: boolean } | null
+  /** O único gasto que esperava quando a pessoa falou: "certo" só vale para ele */
+  alvo?: string
   /** Notinha antiga: só os preços, nunca vira gasto */
   antiga?: boolean
   enviando: boolean
@@ -75,7 +77,7 @@ export async function enviarArquivo<T = RespostaArquivo>(
   corpo.set('data', e.data)
   corpo.set('escopo', e.escopo)
   corpo.set('agente', e.agente)
-  if (e.respondendo) corpo.set('respondendo', e.respondendo.faltam.join() || '1')
+  if (e.respondendo) corpo.set('respondendo', [...e.respondendo.faltam, ...(e.respondendo.corrigir ? ['corrigir'] : [])].join() || '1')
   if (e.antiga) corpo.set('antiga', '1')
   corpo.set('arquivo', e.arquivo, e.tipo)
   let res: Response
