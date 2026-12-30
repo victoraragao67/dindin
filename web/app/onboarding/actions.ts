@@ -1,22 +1,15 @@
 'use server'
 
+import type { User } from '@supabase/supabase-js'
+import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getUser } from '@/lib/supabase/get-user'
 import { getCasal } from '@/lib/supabase/get-casal'
+import { emailValido, normalizarEmail } from '@/lib/convite'
 
-// ── Token generator (sem O, I, 0, 1 para evitar confusão) ────────
-function gerarToken(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  let token = ''
-  const array = new Uint8Array(6)
-  crypto.getRandomValues(array)
-  for (const byte of Array.from(array)) {
-    token += chars[byte % chars.length]
-  }
-  return token
-}
+const ERRO_GENERICO = 'Não consegui agora. Tente de novo.'
 
 // ── Tipos ────────────────────────────────────────────────────────
 export type OnboardingResult = { ok: true } | { ok: false; error: string }
@@ -48,13 +41,67 @@ export async function salvarApelido(apelido: string): Promise<OnboardingResult> 
   return { ok: true }
 }
 
-// ── Criar casal + convite ────────────────────────────────────────
-export async function criarCasal(emailParceiro: string): Promise<OnboardingResult> {
-  const email = emailParceiro.trim().toLowerCase()
-
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return { ok: false, error: 'Informe um e-mail válido.' }
+// ── E-mail do convite ────────────────────────────────────────────
+// Devolve se saiu. O endereço nunca vai para o log.
+async function enviarEmailConvite(user: User, email: string): Promise<boolean> {
+  const nomeRemetente = (user.user_metadata?.apelido as string | undefined) || user.email || 'Seu parceiro'
+  try {
+    const { error } = await createClient().auth.signInWithOtp({
+      email,
+      options: {
+        data: {
+          nome_remetente:  nomeRemetente,
+          email_remetente: user.email ?? '',
+        },
+      },
+    })
+    if (error) console.error('[convite] e-mail não enviado:', error.code ?? error.status)
+    return !error
+  } catch {
+    console.error('[convite] e-mail não enviado: falha de rede')
+    return false
   }
+}
+
+// ── Corrigir, renovar ou reenviar o convite ──────────────────────
+/** `emailEnviado` é null quando não havia e-mail a enviar. */
+export type TrocaResult = { ok: true; emailEnviado: boolean | null } | { ok: false; error: string }
+
+export async function trocarConvite(emailParceiro: string, reenviar = false): Promise<TrocaResult> {
+  const email = normalizarEmail(emailParceiro)
+  if (!emailValido(email)) return { ok: false, error: 'Informe um e-mail válido.' }
+
+  const user = await getUser()
+  if (!user) return { ok: false, error: 'Entre de novo.' }
+
+  const { data, error } = await createClient().rpc('trocar_convite', { p_email: email } as never)
+  const result = data as { ok: boolean; error?: string; novo?: boolean } | null
+  if (error || !result) return { ok: false, error: ERRO_GENERICO }
+  if (!result.ok) return { ok: false, error: result.error ?? ERRO_GENERICO }
+
+  const emailEnviado = result.novo || reenviar ? await enviarEmailConvite(user, email) : null
+  return { ok: true, emailEnviado }
+}
+
+// ── Cancelar o convite ───────────────────────────────────────────
+export async function cancelarConvite(): Promise<OnboardingResult> {
+  const { data, error } = await createClient().rpc('cancelar_convite')
+  const result = data as { ok: boolean; error?: string } | null
+  if (error || !result?.ok) return { ok: false, error: result?.error ?? ERRO_GENERICO }
+
+  revalidatePath('/', 'layout')
+  redirect('/onboarding')
+}
+
+// ── Criar casal + convite ────────────────────────────────────────
+function irParaEspera(emailEnviado: boolean | null): never {
+  revalidatePath('/', 'layout')
+  redirect(emailEnviado === false ? '/onboarding/aguardando?envio=falhou' : '/onboarding/aguardando')
+}
+
+export async function criarCasal(emailParceiro: string): Promise<OnboardingResult> {
+  const email = normalizarEmail(emailParceiro)
+  if (!emailValido(email)) return { ok: false, error: 'Informe um e-mail válido.' }
 
   const user = await getUser()
   if (!user) return { ok: false, error: 'Usuário não autenticado.' }
@@ -63,67 +110,32 @@ export async function criarCasal(emailParceiro: string): Promise<OnboardingResul
     return { ok: false, error: 'Você não pode se convidar.' }
   }
 
+  const casalAtual = await getCasal()
+  if (casalAtual.status === 'active') redirect('/')
+  if (casalAtual.status === 'blocked') redirect('/bloqueado')
+
+  // Já tem casal pendente, com convite válido ou vencido: troca o convite dele
+  if (casalAtual.status === 'pending') {
+    const troca = await trocarConvite(email)
+    if (!troca.ok) return troca
+    irParaEspera(troca.emailEnviado)
+  }
+
   const supabase = createClient()
   const supabaseAdmin = createAdminClient()
 
-  // Trava 0: se já tem casal pending com convite válido → redireciona sem criar outro
-  const casalAtual = await getCasal()
-  if (casalAtual.casalId && casalAtual.status === 'pending') {
-    const { data: conviteAtivo } = await supabase
-      .from('casal_convites')
-      .select('id')
-      .eq('casal_id', casalAtual.casalId)
-      .is('usado_em', null)
-      .gt('expires_at', new Date().toISOString())
-      .maybeSingle()
-
-    if (conviteAtivo) redirect('/onboarding/aguardando')
-  }
-
-  // Trava A: máximo 3 convites pendentes por usuário
-  const { count: convitesPendentes } = await supabase
-    .from('casal_convites')
-    .select('id', { count: 'exact', head: true })
-    .eq('criado_por', user.id)
-    .is('usado_em', null)
-    .gt('expires_at', new Date().toISOString())
-
-  if ((convitesPendentes ?? 0) >= 3) {
-    return { ok: false, error: 'Você já tem 3 convites pendentes. Aguarde um ser aceito ou os convites expirarem.' }
-  }
-
-  // Trava B: cooldown de 10 min para o mesmo e-mail
+  // Cooldown de 10 min para o mesmo e-mail
   const dezMinAtras = new Date(Date.now() - 10 * 60 * 1000).toISOString()
-  const { data: conviteRecente } = await supabase
+  const { data: recentes } = await supabase
     .from('casal_convites')
     .select('id')
     .eq('criado_por', user.id)
     .eq('email_convidado', email)
     .gt('created_at', dezMinAtras)
-    .maybeSingle()
+    .limit(1)
 
-  if (conviteRecente) {
+  if (recentes?.length) {
     return { ok: false, error: 'Você já enviou um convite para este e-mail recentemente. Aguarde 10 minutos.' }
-  }
-
-  // Verifica se o convidado já está em casal ativo/pending (só se já tiver conta)
-  const { data: convidado } = await supabase
-    .from('users')
-    .select('id')
-    .eq('email', email)
-    .maybeSingle()
-
-  if (convidado) {
-    const { data: membroExistente } = await supabase
-      .from('casal_membros')
-      .select('casal_id, casais!inner(status)')
-      .eq('user_id', convidado.id)
-      .in('casais.status', ['active', 'pending'])
-      .maybeSingle()
-
-    if (membroExistente) {
-      return { ok: false, error: 'Este usuário já faz parte de outro casal.' }
-    }
   }
 
   // Cria o casal e vincula o owner via admin client (sem policy INSERT em casais)
@@ -133,112 +145,39 @@ export async function criarCasal(emailParceiro: string): Promise<OnboardingResul
     .select('id')
     .single()
 
-  if (errCasal || !casal) return { ok: false, error: `Erro ao criar casal: ${errCasal?.message}` }
+  if (errCasal || !casal) return { ok: false, error: ERRO_GENERICO }
 
   const { error: errMembro } = await supabaseAdmin
     .from('casal_membros')
     .insert({ casal_id: casal.id, user_id: user.id, role: 'owner' })
 
-  if (errMembro) return { ok: false, error: `Erro ao vincular membro: ${errMembro.message}` }
-
-  // Gera token único
-  let token = ''
-  for (let i = 0; i < 3; i++) {
-    const t = gerarToken()
-    const { data: existente } = await supabase
-      .from('casal_convites')
-      .select('id')
-      .eq('token', t)
-      .is('usado_em', null)
-      .maybeSingle()
-    if (!existente) { token = t; break }
+  // Sem vínculo, o casal ficaria órfão
+  if (errMembro) {
+    await supabaseAdmin.from('casais').delete().eq('id', casal.id)
+    return { ok: false, error: ERRO_GENERICO }
   }
-  if (!token) return { ok: false, error: 'Erro ao gerar código. Tente novamente.' }
 
-  // Cria convite
-  const { error: errConvite } = await supabase
-    .from('casal_convites')
-    .insert({
-      casal_id:        casal.id,
-      token,
-      email_convidado: email,
-      criado_por:      user.id,
-    })
+  // Mesmo caminho da correção: o código e o limite diário ficam no banco
+  const convite = await trocarConvite(email)
+  if (!convite.ok) {
+    await supabaseAdmin.from('casais').delete().eq('id', casal.id)
+    return convite
+  }
 
-  if (errConvite) return { ok: false, error: 'Erro ao criar convite.' }
-
-  // Envia e-mail personalizado com nome/email do remetente
-  const nomeRemetente = (user.user_metadata?.apelido as string | undefined) || user.email || 'Seu parceiro'
-  await supabase.auth.signInWithOtp({
-    email,
-    options: {
-      data: {
-        nome_remetente:  nomeRemetente,
-        email_remetente: user.email ?? '',
-      },
-    },
-  })
-
-  redirect('/onboarding/aguardando')
+  irParaEspera(convite.emailEnviado)
 }
 
-// ── Gerar novo convite (expire o anterior) ───────────────────────
-export async function gerarNovoConvite(): Promise<OnboardingResult> {
-  const user = await getUser()
-  if (!user) return { ok: false, error: 'Usuário não autenticado.' }
+// ── Aceitar o convite que esperava por este e-mail ───────────────
+export async function aceitarConvite(conviteId: string): Promise<OnboardingResult> {
+  const { data, error } = await createClient().rpc('aceitar_convite', { p_convite: conviteId } as never)
+  const result = data as { ok: boolean; error?: string } | null
+  if (error || !result?.ok) return { ok: false, error: result?.error ?? ERRO_GENERICO }
 
-  const casal = await getCasal()
-  if (!casal.casalId) return { ok: false, error: 'Nenhum casal encontrado.' }
-
-  const supabase = createClient()
-
-  // Expira convites anteriores
-  await supabase
-    .from('casal_convites')
-    .update({ expires_at: new Date().toISOString() })
-    .eq('casal_id', casal.casalId)
-    .is('usado_em', null)
-
-  // Busca o email do convidado original (da última tentativa)
-  const { data: ultimo } = await supabase
-    .from('casal_convites')
-    .select('email_convidado')
-    .eq('casal_id', casal.casalId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-
-  if (!ultimo) return { ok: false, error: 'Nenhum convite anterior encontrado.' }
-
-  // Gera novo token
-  let token = ''
-  for (let i = 0; i < 3; i++) {
-    const t = gerarToken()
-    const { data: existente } = await supabase
-      .from('casal_convites')
-      .select('id')
-      .eq('token', t)
-      .is('usado_em', null)
-      .maybeSingle()
-    if (!existente) { token = t; break }
-  }
-  if (!token) return { ok: false, error: 'Erro ao gerar código.' }
-
-  const { error } = await supabase
-    .from('casal_convites')
-    .insert({
-      casal_id:        casal.casalId,
-      token,
-      email_convidado: ultimo.email_convidado,
-      criado_por:      user.id,
-    })
-
-  if (error) return { ok: false, error: 'Erro ao criar novo convite.' }
-
-  return { ok: true }
+  revalidatePath('/', 'layout')
+  redirect('/')
 }
 
-// ── Aceitar convite ──────────────────────────────────────────────
+// ── Aceitar convite com o código ───────────────────────────────────────────────────────────────────────────
 export async function entrarCasal(token: string): Promise<OnboardingResult> {
   const t = token.trim().toUpperCase()
   if (t.length !== 6) {
@@ -255,5 +194,6 @@ export async function entrarCasal(token: string): Promise<OnboardingResult> {
     return { ok: false, error: result?.error ?? 'Código inválido.' }
   }
 
+  revalidatePath('/', 'layout')
   redirect('/')
 }
