@@ -166,7 +166,7 @@ export function Conta({ gasto, texto, complemento, plano, dados, botao, ocupado,
 
       {erro && <Erro>{erro}</Erro>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Escuro desligado={ocupado || !conta || !titulo.trim()} onClick={pronto}>{ocupado ? 'Rachando…' : botao}</Escuro>
+        <Escuro certo desligado={ocupado || !conta || !titulo.trim()} onClick={pronto}>{ocupado ? 'Rachando…' : botao}</Escuro>
         {children}
       </div>
     </div>

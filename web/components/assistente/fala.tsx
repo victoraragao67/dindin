@@ -12,6 +12,8 @@ export type Fala = {
   tipo: 'lista' | 'pergunta' | 'duvida' | 'privada' | 'papo' | 'apresentar' | 'falta_lista' | 'falta_contas'
     /** Correção de um gasto que já foi registrado; `alvo` é o id dele */
     | 'registrado'
+    /** Resposta pronta em `resumo`: por que o gasto ainda não foi registrado */
+    | 'espera'
   alvo?: string
   /** Quem se apresenta */
   personas?: PersonaId[]
@@ -39,7 +41,7 @@ type Props = {
 
 /** Quem assina aqui. As outras respostas assinam quando chegam. */
 const QUEM: Partial<Record<Fala['tipo'], PersonaId>> = {
-  lista: 'xepa', privada: 'xepa', falta_lista: 'xepa', falta_contas: 'boleto', duvida: 'dindin', papo: 'dindin', registrado: 'dindin',
+  lista: 'xepa', privada: 'xepa', falta_lista: 'xepa', falta_contas: 'boleto', duvida: 'dindin', papo: 'dindin', registrado: 'dindin', espera: 'dindin',
 }
 
 const juntos = (nomes: string[]) => new Intl.ListFormat('pt-BR').format(nomes)
@@ -55,6 +57,7 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergu
         >{fala.texto}</p>
       )}
       {QUEM[fala.tipo] && <Assinatura id={QUEM[fala.tipo]!} />}
+      {fala.tipo === 'espera' && <p role="status" className="text-base">{fala.resumo}</p>}
       {fala.tipo === 'registrado' && (
         <div>
           <p role="status" className="text-base">{fala.desfeita ? 'Desfazendo o gasto. Pode anotar de novo.' : 'Esse já foi registrado.'}</p>

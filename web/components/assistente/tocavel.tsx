@@ -62,6 +62,7 @@ export function BotaoCerto({ children, onClick, className, style }: {
     <button
       type="button"
       data-foco
+      data-certo
       onClick={() => { if (performance.now() - desde.current > TOQUE_DUPLO_MS) onClick() }}
       className={className}
       style={style}

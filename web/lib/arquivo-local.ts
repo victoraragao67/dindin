@@ -22,6 +22,8 @@ export type EnvioLocal = {
   compra: boolean
   /** Cartão que perguntava algo quando a pessoa gravou, e o que faltava nele */
   respondendo: { id: string; faltam: Campo[]; corrigir?: boolean } | null
+  /** O único gasto que esperava quando a pessoa falou: "certo" só vale para ele */
+  alvo?: string
   /** Notinha antiga: só os preços, nunca vira gasto */
   antiga?: boolean
   enviando: boolean

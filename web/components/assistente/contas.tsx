@@ -37,6 +37,9 @@ export function responderConta(texto: string, dados: DadosCasca, aba: AgenteId, 
   return ''
 }
 
+/** "Veio bem diferente. Confere?": o "sim" é desta pergunta */
+export const contaConfere = () => Array.from(lerRegistros().values()).some(r => r.situacao.fase === 'confere')
+
 /** "Que contas faltam?", com o que já está no aparelho */
 export function ContasQueFaltam({ dados, hoje, onVer, onResumo }: {
   dados: DadosCasca; hoje: string; onVer: () => void; onResumo: (resumo: string, quem: PersonaId) => void

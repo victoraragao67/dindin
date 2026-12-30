@@ -1,4 +1,4 @@
-import { CHAVE_ASSINATURAS, CHAVE_ESCOPO, CHAVE_PIX, CHAVE_TEMA } from './casca'
+import { CHAVE_ASSINATURAS, CHAVE_CONVERSA, CHAVE_ESCOPO, CHAVE_PIX, CHAVE_TEMA } from './casca'
 import { apagarTudo, contarNaoEnviados } from './fila-local'
 import { createClient } from './supabase/client'
 
@@ -34,7 +34,7 @@ export async function sair(): Promise<boolean> {
   ])
   clearTimeout(limite)
   await apagarTudo().catch(err => console.error('[sair] apagarTudo:', err))
-  try { for (const c of [CHAVE_TEMA, CHAVE_ESCOPO, CHAVE_ASSINATURAS, CHAVE_PIX]) localStorage.removeItem(c) } catch {}
+  try { for (const c of [CHAVE_TEMA, CHAVE_ESCOPO, CHAVE_ASSINATURAS, CHAVE_PIX, CHAVE_CONVERSA]) localStorage.removeItem(c) } catch {}
   // Por último, para nada regravar a sessão antes de a página trocar
   apagarCookiesDaSessao(document)
   // Carga completa: nada da conta anterior fica na memória da página

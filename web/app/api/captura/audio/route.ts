@@ -2,6 +2,7 @@ import { revalidatePath } from 'next/cache'
 import { interpretarResposta } from '@/lib/contas/resposta'
 import { COLUNAS_CONTA } from '@/lib/contas/pendentes'
 import type { ContaPendente } from '@/lib/contas/agrupar'
+import { confirmaDito } from '@/lib/agentes/confirmar'
 import { rotear } from '@/lib/agentes/rotear'
 import { lerAudio } from '@/lib/captura/audio'
 import { receberArquivo, recusar, salvarLidos, type RespostaArquivo } from '@/lib/captura/receber'
@@ -36,6 +37,9 @@ export async function POST(request: Request) {
     || (envio.corrigir && correcaoDita(lido.transcricao, envio.ctx, todayBRTStr())))) {
     return Response.json({ resposta: lido.transcricao } satisfies RespostaArquivo)
   }
+
+  // "Certo", "pode registrar": o aparelho sabe se há um gasto esperando
+  if (envio.agente && confirmaDito(lido.transcricao)) return Response.json({ fala: lido.transcricao } satisfies RespostaArquivo)
 
   // "A água veio 92,50": responde a uma conta. Na aba Mercado elas não estão na tela
   if (envio.agente === 'dindin' || envio.agente === 'contas') {

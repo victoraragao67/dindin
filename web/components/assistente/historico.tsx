@@ -1,11 +1,12 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { entrada, type Entrada as TipoEntrada, type Fato } from '@/lib/agentes/entradas'
 import type { PersonaId } from '@/lib/agentes/registro'
 import { apresentacao, respostaDoPapo } from '@/lib/agentes/textos'
 import { lerCartao } from '@/lib/cartao'
-import type { DadosCasca } from '@/lib/casca'
+import { CHAVE_CONVERSA, type DadosCasca } from '@/lib/casca'
 import {
   anotarVista, apagarConversa, diaDe, guardarLinhas, lerLinhas, lerVistas, ouvirCancelados, quandoFoi, rotuloDia, tirarLinha, type Linha,
 } from '@/lib/conversa/historico'
@@ -74,13 +75,16 @@ type Props = {
   idos: ItemFila[]
   falas: Fala[]
   caixa: RefObject<HTMLElement>
+  /** Abaixo do saldo: onde fica "Ver conversa anterior" */
+  lugar: RefObject<HTMLElement>
   onRepetir: (texto: string) => void
   onApagou: () => void
 }
 
-export function Historico({ dados, itens, idos, falas, caixa, onRepetir, onApagou }: Props) {
+export function Historico({ dados, itens, idos, falas, caixa, lugar, onRepetir, onApagou }: Props) {
   const usuario = dados.eu.id
   const [linhas, setLinhas] = useState<Linha[]>([])
+  const [lido, setLido] = useState(false)
   const [quantas, setQuantas] = useState(POR_VEZ)
   const [apagando, setApagando] = useState(false)
   const hoje = todayBRTStr()
@@ -104,7 +108,7 @@ export function Historico({ dados, itens, idos, falas, caixa, onRepetir, onApago
     setLinhas([])
     void guardarLinhas(idos.filter(i => i.usuario === usuario).map(i => linhaDoGasto(i, atuais.current)))
       .then(() => lerLinhas(usuario, Date.now()))
-      .then(l => { if (vivo) setLinhas(l) })
+      .then(l => { if (vivo) { setLinhas(l); setLido(true) } })
     return () => { vivo = false }
   }, [idos, usuario])
 
@@ -132,10 +136,20 @@ export function Historico({ dados, itens, idos, falas, caixa, onRepetir, onApago
     ...itens.flatMap(i => [i.id, `entrada-${i.grupo}`]), ...falas.map(f => f.id), ...Array.from(mapa.values()).map(idDaConta),
   ])
   const antigas = linhas.filter(l => !naTela.has(l.id))
-  if (!antigas.length) return null
+  const tem = antigas.length > 0
+  useEffect(() => {
+    if (!lido) return
+    try { if (tem) localStorage.setItem(CHAVE_CONVERSA, usuario); else localStorage.removeItem(CHAVE_CONVERSA) } catch {}
+  }, [lido, tem, usuario])
+  const ultima = useRef<HTMLDivElement>(null)
+  if (!tem) return null
   const mostradas = antigas.slice(-quantas)
 
-  return (
+  return (<>
+    {lugar.current && createPortal(
+      <Texto onClick={() => { ultima.current?.scrollIntoView({ block: 'center' }); ultima.current?.focus({ preventScroll: true }) }}>Ver conversa anterior</Texto>,
+      lugar.current,
+    )}
     <section ref={secao} aria-label="Conversa anterior" className="flex shrink-0 flex-col gap-4 pb-4">
       <div className="flex flex-wrap items-center justify-center gap-x-5">
         {antigas.length > quantas && <Texto onClick={() => setQuantas(q => q + POR_VEZ)}>Ver anteriores</Texto>}
@@ -155,7 +169,7 @@ export function Historico({ dados, itens, idos, falas, caixa, onRepetir, onApago
         const outroDia = !antes || diaDe(antes.em) !== diaDe(l.em)
         const balao = !!l.texto && (outroDia || !l.grupo || antes.grupo !== l.grupo)
         return (
-          <div key={l.id} className="flex flex-col gap-3">
+          <div key={l.id} ref={k === mostradas.length - 1 ? ultima : undefined} tabIndex={k === mostradas.length - 1 ? -1 : undefined} className="flex flex-col gap-3 outline-none">
             {outroDia && <h2 className="self-center py-1 text-sm font-semibold" style={{ color: 'var(--muted)' }}>{rotuloDia(l.em, hoje)}</h2>}
             {balao && (
               <p className="max-w-[280px] self-end rounded-[20px] rounded-br-md px-4 py-3 text-base text-white [overflow-wrap:anywhere]" style={{ background: 'var(--acao)' }}>{l.texto}</p>
@@ -173,7 +187,7 @@ export function Historico({ dados, itens, idos, falas, caixa, onRepetir, onApago
         )
       })}
     </section>
-  )
+  </>)
 }
 
 /* ── Apresentações e conversa solta ─────────────────────────── */
