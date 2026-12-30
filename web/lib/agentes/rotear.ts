@@ -29,15 +29,15 @@ export const PEDE_ITEM = new RegExp(
 export const NA_LISTA = /\b(?:n|pr|par)?a\s+(?:nossa\s+)?lista(?:\s+d[eo]\s+(?:compras?|mercado|supermercado))?\b/
 export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|adiciona|adicionar|inclui|incluir|anota|anotar)\b/
 
-const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
+const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos|cabe)\b/
 /** Pedido sem cara de pergunta: "meus últimos gastos", "saldo", "me mostra os gastos de novembro" */
-const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo|precos?\s+d[oae]s?)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b/
+const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo|precos?\s+d[oae]s?)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b|\bconselho$/
 
 /** "Mostra mais", "e em novembro": continua a resposta de cima, mesmo sem "?" */
 const CONTINUA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|quero(?:\s+ver)?)\s+)?mais$|^e\s+(?:em|n?o|de|n?este|n?esse)?\s*(?:mes(?:\s+(?:passado|anterior|retrasado))?|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)$/
 
 /** Conversa solta: resposta curta, sem perguntar se é gasto */
-const PAPO = /^(?:(?:muito\s+)?(?:obrigad[oa]|brigad[oa])|valeu|vlw|ok|okay|beleza|blz|certo|legal|show|perfeito|oi+e?|ola|opa|e\s+ai|tudo\s+bem|bom\s+dia|boa\s+(?:tarde|noite)|tchau|ate\s+(?:mais|logo|amanha))(?:\s+(?:dindin|xepa|boleto|mesmo|tudo\s+bem|bom\s+dia|obrigad[oa]|boa\s+(?:tarde|noite)))*$/
+const PAPO = /^(?:(?:muito\s+)?(?:obrigad[oa]|brigad[oa])|valeu|vlw|ok|okay|beleza|blz|certo|legal|show|perfeito|oi+e?|ola|opa|e\s+ai|tudo\s+bem|bom\s+dia|boa\s+(?:tarde|noite)|tchau|ate\s+(?:mais|logo|amanha))(?:\s+(?:dindin|xepa|boleto|juizo|mesmo|tudo\s+bem|bom\s+dia|obrigad[oa]|boa\s+(?:tarde|noite)))*$/
 
 /** Respondidas com o que já está no aparelho */
 const FALTA_LISTA = /^(?:o\s+)?que\s+(?:\w+\s+){0,2}?(?:falta(?:m|ndo)?|precisa(?:mos)?)\s+(?:de\s+)?(?:comprar|(?:n[ao]|d[ao])\s+(?:lista|mercado))$|^(?:o\s+)?que\s+(?:tem|ta|esta)\s+na\s+lista$/

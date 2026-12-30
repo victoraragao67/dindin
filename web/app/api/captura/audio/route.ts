@@ -4,9 +4,10 @@ import { COLUNAS_CONTA } from '@/lib/contas/pendentes'
 import type { ContaPendente } from '@/lib/contas/agrupar'
 import { confirmaDito } from '@/lib/agentes/confirmar'
 import { rotear } from '@/lib/agentes/rotear'
+import { pareceRefazer } from '@/lib/consultor/pedido'
 import { lerAudio } from '@/lib/captura/audio'
 import { receberArquivo, recusar, salvarLidos, type RespostaArquivo } from '@/lib/captura/receber'
-import { correcaoDita, respostaDoCartao } from '@/lib/captura/resposta'
+import { correcaoDita, respostaDoCartao, simMas } from '@/lib/captura/resposta'
 import { todayBRTStr } from '@/lib/date'
 
 /**
@@ -30,6 +31,12 @@ export async function POST(request: Request) {
   const lido = await lerAudio(envio.ctx, envio.arquivo, envio.escopo)
   if ('falha' in lido) {
     return recusar(lido.falha === 'limite' ? 429 : 502, FALHAS[lido.falha], lido.falha === 'limite' || lido.falha === 'indisponivel')
+  }
+
+  // "E por 300?", "sim, foi 45": o aparelho sabe se o Juízo acabou de responder ou se há gasto esperando.
+  // Se não for nada disso, é ele que anota o gasto
+  if (envio.agente === 'dindin' && (pareceRefazer(lido.transcricao) || simMas(lido.transcricao, envio.ctx, todayBRTStr()))) {
+    return Response.json({ fala: lido.transcricao } satisfies RespostaArquivo)
   }
 
   // Conta nova na tela, ou a pergunta do cartão respondida em voz alta: a reserva fica descartada

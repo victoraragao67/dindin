@@ -14,6 +14,8 @@ export type Fala = {
     | 'registrado'
     /** Resposta pronta em `resumo`: por que o gasto ainda não foi registrado */
     | 'espera'
+    /** "Descarto este gasto?"; `alvo` é o id dele */
+    | 'descartar'
   alvo?: string
   /** Quem se apresenta */
   personas?: PersonaId[]
@@ -34,6 +36,8 @@ type Props = {
   onPergunta: () => void
   onDispensar: () => void
   onDesfazer: () => void
+  /** Ausente = o gasto já saiu da espera */
+  onDescarte?: (descartar: boolean) => void
   onVerLista?: () => void
   /** A resposta, quando outro arquivo a desenha */
   children?: React.ReactNode
@@ -41,12 +45,12 @@ type Props = {
 
 /** Quem assina aqui. As outras respostas assinam quando chegam. */
 const QUEM: Partial<Record<Fala['tipo'], PersonaId>> = {
-  lista: 'xepa', privada: 'xepa', falta_lista: 'xepa', falta_contas: 'boleto', duvida: 'dindin', papo: 'dindin', registrado: 'dindin', espera: 'dindin',
+  lista: 'xepa', privada: 'xepa', falta_lista: 'xepa', falta_contas: 'boleto', duvida: 'dindin', papo: 'dindin', registrado: 'dindin', espera: 'dindin', descartar: 'dindin',
 }
 
 const juntos = (nomes: string[]) => new Intl.ListFormat('pt-BR').format(nomes)
 
-export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergunta, onDispensar, onDesfazer, onVerLista, children }: Props) {
+export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergunta, onDispensar, onDesfazer, onDescarte, onVerLista, children }: Props) {
   const { novos = [], repetidos = [] } = fala
   return (
     <div className="flex shrink-0 flex-col gap-3">
@@ -58,6 +62,17 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergu
       )}
       {QUEM[fala.tipo] && <Assinatura id={QUEM[fala.tipo]!} />}
       {fala.tipo === 'espera' && <p role="status" className="text-base">{fala.resumo}</p>}
+      {fala.tipo === 'descartar' && (
+        <div className="space-y-2.5">
+          <p role="status" className="text-base">{fala.resumo ?? 'Descarto este gasto?'}</p>
+          {!fala.resumo && onDescarte && (
+            <div className="flex flex-wrap gap-2">
+              <Botao onClick={() => onDescarte(true)}>Descartar</Botao>
+              <Botao onClick={() => onDescarte(false)}>Manter</Botao>
+            </div>
+          )}
+        </div>
+      )}
       {fala.tipo === 'registrado' && (
         <div>
           <p role="status" className="text-base">{fala.desfeita ? 'Desfazendo o gasto. Pode anotar de novo.' : 'Esse já foi registrado.'}</p>

@@ -7,7 +7,7 @@ import type { PersonaId } from './registro'
  * gastos. Os textos ficam em textos.ts, fora do peso da abertura.
  */
 
-const NOME = '(?:[oa]\\s+)?(dindin|boleto|xepa)'
+const NOME = '(?:[oa]\\s+)?(dindin|boleto|xepa|juizo)'
 const DE_UM = new RegExp(`^(?:quem\\s+(?:e|eh)|o\\s+que\\s+(?:e\\s+que\\s+)?faz)\\s+${NOME}$|^o\\s+que\\s+(?:e\\s+que\\s+)?${NOME}\\s+(?:faz|sabe\\s+fazer)$`)
 const VOCE = '(?:voce|vc|tu)'
 const DE_MIM = new RegExp(`^(?:quem\\s+(?:e|eh)\\s+${VOCE}|(?:o\\s+)?que\\s+(?:e\\s+que\\s+)?${VOCE}\\s+(?:faz|sabe\\s+fazer|pode\\s+fazer)|(?:me\\s+)?ajuda(?:\\s+(?:ai|aqui|me))?|como\\s+(?:isso|isto|o\\s+app|o\\s+dindin)\\s+funciona)$`)
@@ -17,5 +17,5 @@ export function quemSeApresenta(texto: string): PersonaId[] | null {
   const t = normalizar(texto).replace(/[?!.,\s]+/g, ' ').trim().replace(/^e\s+(?=quem|o\s+que)/, '')
   const m = t.match(DE_UM)
   if (m) return [(m[1] ?? m[2]) as PersonaId]
-  return DE_MIM.test(t) ? ['dindin'] : DE_TODOS.test(t) ? ['dindin', 'boleto', 'xepa'] : null
+  return DE_MIM.test(t) ? ['dindin'] : DE_TODOS.test(t) ? ['dindin', 'boleto', 'xepa', 'juizo'] : null
 }

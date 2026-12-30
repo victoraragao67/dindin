@@ -29,8 +29,10 @@ export async function deletarCasal(casalId: string) {
   // exclusão. Só apaga; o conteúdo dos gastos pessoais não é lido.
   if (userIds.length > 0) {
     await supabase.from('gastos_pessoais').delete().in('user_id', userIds)
+    await supabase.from('limites_pessoais').delete().in('user_id', userIds)
   }
   await supabase.from('capturas').delete().eq('casal_id', casalId)
+  await supabase.from('conselhos').delete().eq('casal_id', casalId)
 
   // Busca expense IDs para deletar installments primeiro
   const { data: expenses } = await supabase

@@ -1,4 +1,7 @@
 import type { Escopo } from '../captura/escopo'
+import type { Cabe } from '../consultor/cabe'
+import type { Fechamento } from '../consultor/fechamento'
+import type { Conselho } from '../consultor/regras'
 import type { Racha } from '../racha/dividir'
 import type { Cesta } from '../precos/cesta'
 import type { PrecoAchado } from '../precos/resumo'
@@ -9,6 +12,10 @@ import type { Divida } from '../saldo'
 export type Autoria = 'todos' | 'meus' | 'casal' | 'pessoal'
 /** Por que não dá para responder */
 export type Motivo = 'assunto' | 'periodo' | 'categoria' | 'pessoa'
+  /** Investimento, empréstimo, seguro: o Juízo não avalia */
+  | 'investir'
+  /** O teto é por mês: só dá para saber deste */
+  | 'este_mes'
 
 /** `mes`: primeiro dia, "2026-12-01" */
 export type Consulta =
@@ -21,6 +28,11 @@ export type Consulta =
   | { funcao: 'a_receber' }
   | { funcao: 'preco_item'; nome: string }
   | { funcao: 'cesta_mes' }
+  /** Do Juízo. `escopo` é a visão: do casal, ou só desta pessoa. `valor` null = quanto ainda cabe */
+  | { funcao: 'cabe'; valor: number | null; parcelas: number; categoria_id: number | null; escopo: Escopo }
+  | { funcao: 'sobra'; escopo: Escopo }
+  | { funcao: 'fechamento'; mes: string; escopo: Escopo }
+  | { funcao: 'conselho'; escopo: Escopo }
   /** "E em novembro?", sem pergunta anterior */
   | { funcao: 'de_que'; mes: string }
   /** Como usar o DinDin: o único texto que a IA escreve */
@@ -73,6 +85,16 @@ export type RespostaPergunta =
   /** Casal e pessoal separados: um nunca é comparado com o outro */
   | { tipo: 'preco'; nome: string; achados: (PrecoAchado & { escopo: Escopo })[] }
   | { tipo: 'cesta'; cesta: Cesta | null }
+  | ({ tipo: 'cabe' } & Cabe)
+  /** Falta a categoria, ou o valor */
+  | { tipo: 'cabe_qual'; valor: number; parcelas: number; escopo: Escopo }
+  | { tipo: 'cabe_quanto' }
+  | { tipo: 'sobra'; escopo: Escopo; linhas: { nome: string; teto: number; gasto: number }[] }
+  | ({ tipo: 'fechamento' } & Fechamento)
+  /** `mes`: a partir de quando o ajuste vale */
+  | { tipo: 'conselho'; escopo: Escopo; conselho: Conselho; mes: string }
+  /** `semanas`: até ter registros suficientes; null = não há o que sugerir */
+  | { tipo: 'sem_conselho'; semanas: number | null; respondido?: boolean }
   | { tipo: 'de_que'; mes: string }
   | { tipo: 'explicar'; texto: string }
   | { tipo: 'fora'; motivo: Motivo }

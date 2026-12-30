@@ -1,4 +1,6 @@
 import { categoriaPorRegra, normalizar, type CategoriaCaptura } from '../captura/texto'
+import { pedidoAoJuizo } from '../consultor/pedido'
+import type { Escopo } from '../captura/escopo'
 import type { Autoria, Consulta } from './tipos'
 
 /**
@@ -101,10 +103,14 @@ export function itemDaPergunta(texto: string): string | null {
   return t.length === original.length ? original.slice(de, ate) : nome
 }
 
-type Contexto = { texto: string; hoje: string; categorias: CategoriaCaptura[]; parceiro: string | null }
+/** `escopo`: o seletor da conversa. Só o Juízo usa */
+type Contexto = { texto: string; hoje: string; categorias: CategoriaCaptura[]; parceiro: string | null; escopo?: Escopo }
 
-export function perguntaPorRegra({ texto, hoje, categorias, parceiro }: Contexto): Consulta | null {
+export function perguntaPorRegra(ctx: Contexto): Consulta | null {
+  const { texto, hoje, categorias, parceiro } = ctx
   const t = normalizar(texto)
+  const doJuizo = pedidoAoJuizo(ctx, mesDaPergunta(texto, hoje))
+  if (doJuizo) return doJuizo
   if (CONSELHO.test(t)) return { funcao: 'fora', motivo: 'assunto' }
   if (A_RECEBER.test(t) && !cita(t, parceiro)) return { funcao: 'a_receber' }
   if (SALDO.test(t) && !GASTO.test(t)) return { funcao: 'saldo_do_casal' }

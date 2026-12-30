@@ -3,13 +3,15 @@
  * Xepa assina respostas na conversa e também cuida da tela Mercado.
  */
 
-export type PersonaId = 'dindin' | 'boleto' | 'xepa'
+export type PersonaId = 'dindin' | 'boleto' | 'xepa' | 'juizo'
 
 /** `cor` é o fundo da inicial (texto branco); `tinta`, o nome, que clareia no modo escuro */
 export const PERSONAS: Record<PersonaId, { nome: string; funcao: string; cor: string; tinta: string }> = {
   dindin: { nome: 'DinDin', funcao: '',        cor: '#46694B', tinta: 'var(--dindin)' },
   boleto: { nome: 'Boleto', funcao: 'Contas',  cor: '#1F5F5B', tinta: 'var(--boleto)' },
   xepa:   { nome: 'Xepa',   funcao: 'Mercado', cor: '#A04632', tinta: 'var(--xepa)' },
+  // Não tem tela: só responde e entra na conversa
+  juizo:  { nome: 'Juízo',  funcao: 'Conselhos', cor: '#2F4858', tinta: 'var(--juizo)' },
 }
 
 export type AgenteId = 'dindin' | 'contas' | 'mercado' | 'precos'
@@ -53,7 +55,7 @@ export const carregarPrecos = () => import(/* webpackChunkName: "precos" */ '@/c
 
 export type ModuloPrecos = Awaited<ReturnType<typeof carregarPrecos>>
 
-/** Respostas às perguntas: carrega na primeira pergunta */
+/** Respostas às perguntas, com as do Juízo: carrega na primeira pergunta, ou se ele tiver o que dizer ao abrir */
 export const carregarPerguntas = () => import(/* webpackChunkName: "perguntas" */ '@/components/assistente/perguntas')
 
 export type ModuloPerguntas = Awaited<ReturnType<typeof carregarPerguntas>>

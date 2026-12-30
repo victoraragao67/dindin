@@ -5,12 +5,12 @@ import { rotear } from './rotear'
 import { apresentacao, respostaDoPapo } from './textos'
 
 const categorias = [{ id: 1, nome: 'Mercado', aliases: ['feira'] }, { id: 2, nome: 'Contas', aliases: ['luz'] }]
-const TODOS = ['dindin', 'boleto', 'xepa']
+const TODOS = ['dindin', 'boleto', 'xepa', 'juizo']
 
 describe('quem se apresenta', () => {
   it.each([
     ['Quem é a Xepa?', ['xepa']], ['quem e a xepa', ['xepa']], ['quem é o boleto?', ['boleto']], ['o que a xepa faz', ['xepa']],
-    ['O que faz o Boleto?', ['boleto']], ['quem é DinDin', ['dindin']], ['e quem é a Xepa?', ['xepa']],
+    ['quem é o Juízo?', ['juizo']], ['o que o juizo faz?', ['juizo']], ['O que faz o Boleto?', ['boleto']], ['quem é DinDin', ['dindin']], ['e quem é a Xepa?', ['xepa']],
     ['quem é você', ['dindin']], ['Quem é você?', ['dindin']], ['quem e voce', ['dindin']], ['o que você faz', ['dindin']], ['me ajuda', ['dindin']], ['Ajuda!', ['dindin']],
     ['quem são vocês', TODOS], ['quem sao voces?', TODOS], ['quais agentes tem', TODOS], ['Quais agentes têm?', TODOS],
   ])('%s', (t, quem) => expect(quemSeApresenta(t)).toEqual(quem))
@@ -20,7 +20,7 @@ describe('quem se apresenta', () => {
       expect(quemSeApresenta(t)).toBeNull()
       expect(rotear(t, 'dindin', categorias)).toBe(destino)
     })
-  it.each(['quem é o Juízo?', 'quem é a Bia?', 'me ajuda a achar o gasto de 90', 'quem é você para dizer 20 reais'])('%s', t => expect(quemSeApresenta(t)).toBeNull())
+  it.each(['isso é falta de juízo', 'sem juízo', 'quem é a Bia?', 'me ajuda a achar o gasto de 90', 'quem é você para dizer 20 reais'])('%s', t => expect(quemSeApresenta(t)).toBeNull())
 })
 
 describe('textos', () => {

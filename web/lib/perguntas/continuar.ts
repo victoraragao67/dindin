@@ -1,4 +1,5 @@
 import { normalizar, type CategoriaCaptura } from '../captura/texto'
+import { refazer } from '../consultor/pedido'
 import { mesDaPergunta, MES_DITO, ULTIMOS_MAX } from './entender'
 import type { Anterior, Consulta } from './tipos'
 
@@ -25,11 +26,16 @@ export function continuar({ texto, hoje, categorias, parceiro }: Contexto, anter
   const t = normalizar(texto).replace(/[?!.,\s]+/g, ' ').trim().replace(/^e\s+/, '')
   if (!t) return null
 
+  if (anterior?.funcao === 'cabe') {
+    const outra = refazer(texto, categorias, anterior)
+    if (outra) return outra
+  }
   if (SO_MES.test(t)) {
     const mes = mesDaPergunta(texto, hoje)
     if (!mes) return { funcao: 'fora', motivo: 'periodo' }
     if (!anterior || !('mes' in anterior)) return { funcao: 'de_que', mes }
     if (anterior.funcao === 'itens_mercado') return { funcao: 'itens_mercado', mes }
+    if (anterior.funcao === 'fechamento') return { ...anterior, mes: mes < `${hoje.slice(0, 7)}-01` ? mes : anterior.mes }
     return { ...anterior, mes, ...(mes !== anterior.mes && { comparar: anterior.mes }) }
   }
 
@@ -43,6 +49,7 @@ export function continuar({ texto, hoje, categorias, parceiro }: Contexto, anter
   }
   if (EU.test(t) || CASAL.test(t)) {
     const eu = EU.test(t)
+    if (anterior.funcao === 'cabe' || anterior.funcao === 'sobra' || anterior.funcao === 'fechamento') return { ...anterior, escopo: eu ? 'pessoal' : 'casal' }
     if (anterior.funcao === 'ultimos') return { ...anterior, escopo: eu ? 'meus' : 'casal' }
     if (anterior.funcao !== 'casal_mes' && anterior.funcao !== 'meu_mes') return null
     return { funcao: eu ? 'meu_mes' : 'casal_mes', mes: anterior.mes, categoria_id: anterior.categoria_id }

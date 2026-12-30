@@ -41,7 +41,7 @@ describe('regras: da pergunta para a função', () => {
     ['quanto gastei hoje?', 'fora periodo'], ['quanto gastamos esta semana?', 'fora periodo'], ['quanto gastei este ano', 'fora periodo'],
     ['quanto gastei entre outubro e novembro?', 'fora periodo'], ['quanto gastei em janeiro de 2027?', 'fora periodo'],
     ['quanto o Beto gastou?', 'fora pessoa'], ['últimos gastos do Beto', 'fora pessoa'], ['quanto eu gastei com o Beto?', 'fora pessoa'],
-    ['posso gastar 200?', 'fora assunto'], ['devo comprar um carro?', 'fora assunto'],
+    ['posso cancelar o último gasto de 200?', 'fora assunto'], ['vale a pena mudar de casa?', 'fora assunto'],
   ])('não responde outra coisa no lugar: %s', (t, r) => expect(regra(t)).toBe(r))
 
   it.each(['quanto gastei em padel?', 'em padel, quanto eu gastei?', 'quanto está a conta de luz?', 'o aluguel subiu?', 'quanto devo gastar em mercado?', 'quem gastou mais?', 'qual o saldo da conta do banco?', 'o que falta na lista?'])(

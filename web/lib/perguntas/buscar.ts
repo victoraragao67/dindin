@@ -1,4 +1,3 @@
-import type { createClient } from '../supabase/server'
 import type { ItemNota } from '../notinha'
 import { semTabela } from '../contas/pendentes'
 import { proporcional } from '../racha/dividir'
@@ -7,24 +6,16 @@ import { cestaDoMes } from '../precos/cesta'
 import { lerPrecos } from '../precos/ler'
 import { acharPreco } from '../precos/resumo'
 import { calcularSaldo } from '../saldo'
+import { dadosDe, um, type Db, type Quem } from './banco'
 import { compararPrecos, porCategoria, porGrupoDoMes, porItem, sugerirTeto } from './calcular'
 import { somarMeses } from './entender'
+import type { ConsultaJuizo } from '../consultor/ler'
 import type { Comparado, Consulta, GastoRecente, RespostaPergunta, Variacao } from './tipos'
 
 /**
  * Lê o banco com a sessão da pessoa (RLS ativa) e responde. Nunca service_role:
  * é a RLS que deixa de fora o gasto pessoal do outro.
  */
-
-type Db = ReturnType<typeof createClient>
-export type Quem = { db: Db; eu: string; casalId: string; hoje: string }
-
-/** Só o código: a mensagem do banco pode trazer dado da pessoa */
-function dadosDe<T>(r: { data: T | null; error: { code: string } | null }): T {
-  if (r.error) throw new Error(`banco ${r.error.code}`)
-  return r.data as T
-}
-const um = <T>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v)
 
 /** A mesma conta do Painel e do topo da conversa */
 export async function buscarSaldo(db: Db): Promise<Extract<RespostaPergunta, { tipo: 'saldo' }>> {
@@ -181,7 +172,7 @@ async function compararCom(q: Quem, { comparar, ...c }: Extract<Consulta, { func
   return r.tipo === 'casal' || r.tipo === 'meu' ? { comparado: { mes: comparar, total: r.total } } : {}
 }
 
-export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaPergunta> {
+export async function responderConsulta(q: Quem, c: Exclude<Consulta, ConsultaJuizo>): Promise<RespostaPergunta> {
   if (c.funcao === 'fora') return { tipo: 'fora', motivo: c.motivo }
   if (c.funcao === 'de_que') return { tipo: 'de_que', mes: c.mes }
   if (c.funcao === 'explicar') return { tipo: 'explicar', texto: c.texto }

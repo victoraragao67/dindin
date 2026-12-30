@@ -19,6 +19,15 @@ it('notinha: só o que mais subiu', () => {
   expect(ver([{ ...notinha, variacoes: [{ ...cafe, conferir: true }] }])).toBeNull()
   expect(ver([{ ...notinha, variacoes: [] }])).toBeNull()
 })
+it('o teto cruzado vem antes da Xepa, e some se já foi dito hoje', () => {
+  const teto = { categoria_id: 1, nome: 'Mercado', gasto: 83000, teto: 90000, marca: 90 as const }
+  const e = ver([{ ...mercado, teto }, notinha])
+  expect(e?.quem).toBe('juizo')
+  expect(e?.texto.replace(/\u00a0/g, ' ')).toBe('Com essa, Mercado chegou a R$ 830 de R$ 900.')
+  expect(ver([{ ...mercado, teto }, { ...mercado, teto: { ...teto, gasto: 91000, marca: 100 } }])?.chave).toBe('teto:1:100')
+  expect(ver([{ ...mercado, teto }], 4, { vistas: { 'teto:1:90': HOJE }, caladas: {} })?.quem).toBe('xepa')
+  expect(ver([{ ...mercado, escopo: 'pessoal', teto }])).toBeNull()
+})
 it('"Só meu" nunca gera entrada', () => {
   expect(ver([{ ...mercado, escopo: 'pessoal' }, { ...notinha, escopo: 'pessoal' }])).toBeNull()
 })

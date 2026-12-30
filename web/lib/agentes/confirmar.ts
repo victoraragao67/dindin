@@ -11,6 +11,17 @@ const SIM = /^(?:(?:certo|ok|okay|sim|isso(?: mesmo)?|pode(?: registrar)?|confir
 
 export const confirmaDito = (texto: string) => SIM.test(frase(texto))
 
+/** "Não", "cancela", "deixa pra lá": nunca descarta direto, pergunta antes */
+const NAO = /^(?:(?:nao(?: quero)?|cancel[ae]r?|descart[ae]r?|esquece|deix[ae](?: (?:pra|para) la)?|ess[ea]|isso|[oe]|gasto|mais)(?: |$))+$/
+export const negaDito = (texto: string) => NAO.test(frase(texto)) && !/^(?:ess[ea]|isso|[oe]|gasto|mais)\b/.test(frase(texto))
+
+/** Resposta a "Descarto este gasto?". null = é outra mensagem, ou "pode registrar". */
+export function descarteDito(texto: string): boolean | null {
+  const t = frase(texto)
+  if (/^(?:nao|mant|deix|esquece)/.test(t) && (negaDito(t) || /^mant\w+$/.test(t))) return false
+  return negaDito(t) || (confirmaDito(t) && !t.includes('registr')) ? true : null
+}
+
 const NOMES: Record<Campo, string> = { valor: 'o valor', categoria: 'a categoria', pagador: 'quem pagou', data: 'a data' }
 const ainda = (faltam: Campo[]) => `Ainda falta ${faltam.map(c => NOMES[c]).join(' e ')}.`
 
@@ -25,7 +36,7 @@ export function impede(esperando: Esperando[]): string | null {
     : um.parecida ? 'Antes, diga se é a mesma compra: toque em “É a mesma” ou “São duas”.'
     : null
 }
-export const qualVale = (n: number) => `Tem ${n} ${n > 1 ? 'gastos' : 'gasto'} esperando. Toque em Certo no que vale.`
+export const qualVale = (n: number, descarte = false) => `Tem ${n} ${n > 1 ? 'gastos' : 'gasto'} esperando. Toque em ${descarte ? 'Descartar no que não vale' : 'Certo no que vale'}.`
 /** O botão não está lá: racha sem fechar, ou campo aberto para corrigir */
 export const semBotao = ({ racha }: Esperando) => (racha ? 'Ainda falta fechar a conta do racha.' : 'Feche o campo aberto no cartão e toque em Certo.')
 

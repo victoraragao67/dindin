@@ -161,6 +161,11 @@ Categoria corrigida ao confirmar: `termo` → `categoria_id`. `user_id` nulo val
 
 **Itens juntados:** uma notinha que repete um gasto já anotado é descartada e os seus `captura_itens` passam para a captura que gerou esse gasto. Por isso uma captura com itens nem sempre tem `tipo = 'foto'`.
 
+### `limites_pessoais` e `conselhos` (migration 053)
+`limites_pessoais`: o limite mensal do espaço "Só meu", geral (`categoria_id` nulo) ou por categoria. Só a própria pessoa lê e escreve; os tetos do casal continuam em `spending_goals`.
+
+`conselhos`: o que o Juízo já sugeriu e a resposta. Um por mês para o casal (`user_id` nulo) e um por pessoa. `regra` e `alvo` identificam a sugestão; a recusada não volta por 3 meses. As contas ficam em `web/lib/consultor/`, e a visão do casal nunca lê gasto pessoal.
+
 ### `lista_itens` (migration 051)
 
 Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprado`, ou `removido`. Um só item aberto por `chave` (nome sem acento, em minúsculas) em cada casal. Entra por `adicionar_item_lista` (não duplica) e sai por `fechar_compra`, que recusa notinha pessoal ou descartada. Autor e casal não mudam. No aparelho, a lista é uma cópia que sobe quando há internet; vale a última mudança.

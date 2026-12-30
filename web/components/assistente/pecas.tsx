@@ -1,3 +1,4 @@
+import { chamar } from '@/lib/fila-local'
 import { centavosDe } from '@/lib/notinha'
 
 /** Peças dos cartões carregados sob demanda (contas e perguntas). */
@@ -5,6 +6,18 @@ import { centavosDe } from '@/lib/notinha'
 export const CARTAO = 'shrink-0 rounded-[22px] border p-[18px]'
 export const CORES = { background: 'var(--card)', borderColor: 'var(--border)' }
 export const SERIFA = { fontFamily: 'var(--font-fraunces), Georgia, serif' }
+export async function pedir<T>(corpo: Record<string, unknown>): Promise<{ ok: T } | { erro: string }> {
+  const r = await chamar<T>('/api/perguntar', corpo)
+  if ('ok' in r) return r
+  if (r.falha === 'sessao') window.location.replace('/login')
+  if (r.falha === 'outra-conta') window.location.reload()
+  return { erro: r.falha === 'recusado' ? r.erro : 'Não consegui agora. Confira a internet e tente de novo.' }
+}
+
+export const Mudo = ({ children }: { children: React.ReactNode }) => <p className="text-sm" style={{ color: 'var(--muted)' }}>{children}</p>
+export const Linha = ({ nome, valor }: { nome: React.ReactNode; valor: string }) => (
+  <div className="flex justify-between gap-3 text-[15px]"><dt className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">{nome}</dt><dd className="shrink-0 font-semibold">{valor}</dd></div>
+)
 const VALOR_MAX = 5_000_000
 
 export const valorValido = (texto: string) => {
