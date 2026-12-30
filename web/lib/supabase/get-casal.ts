@@ -13,8 +13,13 @@ export type CasalContext = {
   apelidos:   [string, string] | null
 }
 
+// Quem encerrou um casal e abriu outro tem mais de um vínculo. `inactive` fica
+// de fora: casal encerrado nunca é escolhido.
+const PRIORIDADE = ['active', 'pending', 'blocked']
+
 /**
- * getCasal — busca o casal ativo (ou pending) do usuário autenticado.
+ * getCasal — busca o casal do usuário autenticado: ativo, pendente ou bloqueado,
+ * nesta ordem.
  *
  * Usa o admin client (service role) depois de verificar o usuário via
  * getUser(). Isso evita problemas de RLS/sessão no servidor — o usuário
@@ -33,7 +38,7 @@ export const getCasal = cache(async (): Promise<CasalContext> => {
   // Admin client bypassa RLS; seguro pois filtramos sempre por user.id verificado
   const supabase = createAdminClient()
 
-  const { data: membro } = await supabase
+  const { data: membros } = await supabase
     .from('casal_membros')
     .select(`
       casal_id,
@@ -41,15 +46,18 @@ export const getCasal = cache(async (): Promise<CasalContext> => {
       users!casal_membros_user_id_fkey ( id, apelido )
     `)
     .eq('user_id', user.id)
-    .limit(1)
-    .maybeSingle()
+    .order('joined_at', { ascending: false })
 
-  if (!membro) return empty
+  const vinculos = (membros ?? []).map(m => ({
+    casal: Array.isArray(m.casais) ? m.casais[0] : (m.casais as any),
+    eu:    Array.isArray(m.users)  ? m.users[0]  : (m.users  as any),
+  }))
+  const escolhido = PRIORIDADE
+    .map(status => vinculos.find(v => v.casal?.status === status))
+    .find(Boolean)
 
-  const casal = Array.isArray(membro.casais) ? membro.casais[0] : (membro.casais as any)
-  const eu    = Array.isArray(membro.users)  ? membro.users[0]  : (membro.users  as any)
-
-  if (!casal || !['pending', 'active'].includes(casal.status)) return empty
+  if (!escolhido) return empty
+  const { casal, eu } = escolhido
 
   const { data: parceiroMembro } = await supabase
     .from('casal_membros')
