@@ -54,6 +54,12 @@ export function quantidadeDe(texto: string): number | null {
   return n > 0 ? n : null
 }
 
+/** g e ml viram kg e l: o preço por grama, em centavos inteiros, perderia a precisão */
+export function naUnidadeBase<T extends Pick<ItemNota, 'quantidade' | 'unidade'>>(i: T): T {
+  const unidade = { g: 'kg', ml: 'l' }[i.unidade]
+  return unidade ? { ...i, unidade, quantidade: Math.max(0.001, Math.round(i.quantidade) / 1000) } : i
+}
+
 export const textoQuantidade = (i: Pick<ItemNota, 'quantidade' | 'unidade'>) =>
   `${i.quantidade.toLocaleString('pt-BR', { maximumFractionDigits: 3 })} ${i.unidade}`
 

@@ -22,6 +22,8 @@ export type EnvioLocal = {
   compra: boolean
   /** Cartão que perguntava algo quando a pessoa gravou, e o que faltava nele */
   respondendo: { id: string; faltam: Campo[] } | null
+  /** Notinha antiga: só os preços, nunca vira gasto */
+  antiga?: boolean
   enviando: boolean
   erro: string | null
   tentar: boolean
@@ -64,9 +66,9 @@ export async function reduzirFoto(foto: Blob): Promise<Blob> {
 /** Mais que o servidor pode levar, para nunca desistir de uma leitura que deu certo */
 const ESPERA_MS = 65_000
 
-export async function enviarArquivo(
+export async function enviarArquivo<T = RespostaArquivo>(
   e: EnvioLocal, usuario: string,
-): Promise<{ ok: RespostaArquivo } | FalhaEnvio> {
+): Promise<{ ok: T } | FalhaEnvio> {
   const corpo = new FormData()
   corpo.set('id', e.id)
   corpo.set('usuario', usuario)
@@ -74,6 +76,7 @@ export async function enviarArquivo(
   corpo.set('escopo', e.escopo)
   corpo.set('agente', e.agente)
   if (e.respondendo) corpo.set('respondendo', e.respondendo.faltam.join() || '1')
+  if (e.antiga) corpo.set('antiga', '1')
   corpo.set('arquivo', e.arquivo, e.tipo)
   let res: Response
   try {

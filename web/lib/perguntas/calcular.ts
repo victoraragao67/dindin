@@ -1,5 +1,6 @@
 import { chaveItem } from '../mercado/itens'
 import type { ItemNota } from '../notinha'
+import { suspeito } from '../precos/variacao'
 import type { LinhaCategoria, LinhaGrupo, LinhaItem, Variacao } from './tipos'
 
 /** As contas das respostas. Sem I/O: nenhum número vem da IA. */
@@ -61,7 +62,8 @@ export function compararPrecos(itens: Item[], anteriores: Item[][]): Variacao[] 
     if (!ultima) return []
     const [vezes, unidade] = ESCALA[i.unidade] ?? [1, i.unidade]
     const centavos = Math.round((i.centavos / i.quantidade - ultima.centavos / ultima.quantidade) * vezes)
-    return centavos ? [{ nome: i.nome, unidade, centavos }] : []
+    const conferir = suspeito([i.centavos / i.quantidade, ultima.centavos / ultima.quantidade])
+    return centavos ? [{ nome: i.nome, unidade, centavos, ...(conferir && { conferir }) }] : []
   })
 }
 

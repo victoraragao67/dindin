@@ -137,7 +137,7 @@ Idempotência: index único em `(recurring_template_id, EXTRACT(YEAR FROM data_c
 ### `capturas` (migration 048)
 Fila "a revisar". **Não é gasto**: só vira `expense` pela função `confirmar_captura`, atômica. RLS por casal; os dois veem e confirmam. Desde a 050, `escopo = 'pessoal'` só aparece para quem criou, e o escopo é decidido por regra antes do INSERT, nunca pela IA.
 
-Guarda `texto_original`, `canal` (`app` | `atalho`), `status` (`pendente` | `confirmada` | `descartada`), a sugestão (valor, categoria, pagador, data, descrição; tudo opcional menos a data), `interpretado_por` (`llm` | `regra` | `nenhum`) e o `expense_id` gerado.
+Guarda `texto_original`, `canal` (`app` | `atalho`), `status` (`pendente` | `confirmada` | `descartada` | `arquivada`), a sugestão (valor, categoria, pagador, data, descrição; tudo opcional menos a data), `interpretado_por` (`llm` | `regra` | `nenhum`) e o `expense_id` gerado.
 
 ### `gastos_pessoais` (migration 050)
 Gasto só de quem registrou. Tabela própria, e não um campo em `expenses`, porque saldo, metas, resumo, insights e pushes leem `expenses`, vários com `service_role`. RLS por `user_id`. Entra só pela função `confirmar_captura_pessoal`. **Nenhuma tela, push, log, prompt ou painel do casal pode ler esta tabela.** `v_meu_mes` soma os pessoais com a parte da pessoa nos gastos do casal.
@@ -166,6 +166,14 @@ Categoria corrigida ao confirmar: `termo` → `categoria_id`. `user_id` nulo val
 Lista de compras, sempre dos dois. `status`: `falta` → `carrinho` → `comprado`, ou `removido`. Um só item aberto por `chave` (nome sem acento, em minúsculas) em cada casal. Entra por `adicionar_item_lista` (não duplica) e sai por `fechar_compra`, que recusa notinha pessoal ou descartada. Autor e casal não mudam. No aparelho, a lista é uma cópia que sobe quando há internet; vale a última mudança.
 
 `captura_itens.chave` é gerada de `nome_padrao`. `v_itens_de_sempre` junta notinhas confirmadas do casal e compras fechadas sem notinha; o intervalo médio aparece a partir de 3 compras em dias diferentes.
+
+### `v_precos` (migration 052)
+
+Preço por unidade de cada item das notinhas: uma linha por `chave`, `unidade`, dia e loja, com o preço anterior. `dono` separa os espaços: o casal nunca é comparado com o pessoal. Compra desfeita não entra.
+
+`capturas.status = 'arquivada'` é a notinha antiga, lida só pelos preços: não vira gasto nem entra em saldo, metas ou painel. Entra por `arquivar_notinha`. As contas (variação, cesta do mês, loja mais barata) ficam em `web/lib/precos`; diferença acima de 3 vezes é tratada como erro de leitura.
+
+Quantidades em g e ml são guardadas em kg e l: o preço por grama, em centavos inteiros, perderia a precisão.
 
 ### `rachas` e `racha_pessoas` (migration 056)
 Compra rachada com amigos. O gasto fica só com a parte de casa (`expenses`, `expense_installments` ou `gastos_pessoais`); a dos amigos é "a receber" de `dono_id`, quem pagou. Por isso saldo, metas e resumos não mudam. `valor_total_centavos` guarda a compra inteira.

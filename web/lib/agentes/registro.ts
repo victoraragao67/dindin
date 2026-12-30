@@ -1,6 +1,6 @@
 /** Os agentes que já existem. Um novo entra aqui, com a tela carregada sob demanda. */
 
-export type AgenteId = 'dindin' | 'contas' | 'mercado'
+export type AgenteId = 'dindin' | 'contas' | 'mercado' | 'precos'
 
 export type Agente = {
   id: AgenteId
@@ -15,6 +15,7 @@ export const AGENTES: Agente[] = [
   { id: 'dindin',  nome: 'DinDin',  cor: '#46694B', dica: 'Pergunte ou registre' },
   { id: 'contas',  nome: 'Contas',  cor: '#1F5F5B', dica: 'Veio 92,50' },
   { id: 'mercado', nome: 'Mercado', cor: '#A04632', dica: 'Acabou o detergente' },
+  { id: 'precos',  nome: 'Preços',  cor: '#7A5A12', dica: 'Quanto estava o café?' },
 ]
 
 export const agente = (id: AgenteId) => AGENTES.find(a => a.id === id)!
@@ -31,6 +32,11 @@ export type ModuloMercado = Awaited<ReturnType<typeof carregarMercado>>
 export const carregarContas = () => import(/* webpackChunkName: "contas" */ '@/components/assistente/contas')
 
 export type ModuloContas = Awaited<ReturnType<typeof carregarContas>>
+
+/** Evolução dos preços das notinhas e a leitura das antigas */
+export const carregarPrecos = () => import(/* webpackChunkName: "precos" */ '@/components/assistente/precos')
+
+export type ModuloPrecos = Awaited<ReturnType<typeof carregarPrecos>>
 
 /** Respostas às perguntas: carrega na primeira pergunta */
 export const carregarPerguntas = () => import(/* webpackChunkName: "perguntas" */ '@/components/assistente/perguntas')

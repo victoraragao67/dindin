@@ -31,7 +31,7 @@ export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|a
 
 const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
 /** Pedido sem cara de pergunta: "meus últimos gastos", "saldo", "me mostra os gastos de novembro" */
-const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b/
+const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo|precos?\s+d[oae]s?)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b/
 
 const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
 

@@ -8,6 +8,7 @@ import { formatDate, todayBRTStr } from '@/lib/date'
 import { chamar } from '@/lib/fila-local'
 import { paraCampo, textoQuantidade } from '@/lib/notinha'
 import { destaque } from '@/lib/perguntas/calcular'
+import { fraseDaCesta, porUnidade } from '@/lib/precos/frases'
 import { parteDaCasa } from '@/lib/racha/dividir'
 import type { GastoRecente, LinhaCategoria, Motivo, RespostaPergunta, Teto } from '@/lib/perguntas/tipos'
 import { IconeCadeado, IconeCerto } from './icones'
@@ -76,6 +77,8 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar }: Props) {
       {r?.tipo === 'itens' && <Itens r={r} {...p} />}
       {r?.tipo === 'ultimos' && <Ultimos r={r} {...p} />}
       {r?.tipo === 'a_receber' && <AReceber r={r} {...p} />}
+      {r?.tipo === 'preco' && <Preco r={r} />}
+      {r?.tipo === 'cesta' && <CestaMes r={r} />}
       {r?.tipo === 'fora' && <Fora motivo={r.motivo} dados={dados} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
     </div>
   )
@@ -469,6 +472,47 @@ function Recente({ gasto: g, usuario, dados, onMudou }: Acao & { gasto: GastoRec
         />
       )}
     </li>
+  )
+}
+
+/* ── Preços das notinhas ─────────────────────────────────────── */
+
+const quando = (d: string) => formatDate(new Date(`${d}T12:00:00-03:00`)).replace(/^\d/, 'em $&')
+
+function Preco({ r }: { r: Tipo<'preco'> }) {
+  if (!r.achados.length) return <p className="text-base">Não achei “{r.nome}” nas suas notinhas. Só sei o preço do que você fotografou.</p>
+  return (
+    <section aria-label={`Preço de ${r.nome}`} className={`${CARTAO} flex flex-col gap-4`} style={CORES}>
+      {r.achados.map(a => (
+        <div key={`${a.escopo}|${a.nome}|${a.unidade}`} className="space-y-1.5">
+          <p className="flex items-center gap-1.5 text-[15px] [overflow-wrap:anywhere]" style={{ color: 'var(--muted)' }}>
+            {a.escopo === 'pessoal' && <><IconeCadeado />Só meu ·</>} {a.nome}
+          </p>
+          <Numero>{reais(a.preco)}<span className="text-lg">{porUnidade(a.unidade)}</span></Numero>
+          <Mudo>{a.loja}, {quando(a.dia)}.</Mudo>
+          {a.antes && (
+            <p className="text-base">
+              {a.antes.pct === 0 ? 'O mesmo preço de' : `${a.antes.pct > 0 ? 'Subiu' : 'Caiu'} ${Math.abs(a.antes.pct)}%: era ${reais(a.antes.antes)}`} {quando(a.antes.diaAntes)}.
+            </p>
+          )}
+          {a.conferir && <p className="text-base">Mudou mais de 3 vezes desde a compra anterior. Pode ser erro de leitura: confira na notinha.</p>}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function CestaMes({ r }: { r: Tipo<'cesta'> }) {
+  if (!r.cesta) return <p className="text-base">Ainda não dá para comparar a cesta. Preciso de 5 itens iguais em notinhas de dois meses seguidos.</p>
+  return (
+    <section aria-label="Cesta do mês" className={`${CARTAO} flex flex-col gap-3`} style={CORES}>
+      <p className="text-[22px] font-semibold leading-tight tracking-tight" style={SERIFA}>{fraseDaCesta(r.cesta, todayBRTStr())}</p>
+      <dl className="space-y-3">
+        <Linha nome={nomeDoMes(r.cesta.anterior)} valor={reais(r.cesta.antes)} />
+        <Linha nome={nomeDoMes(r.cesta.mes)} valor={reais(r.cesta.agora)} />
+      </dl>
+      <Mudo>Comparei os {r.cesta.itens} itens comprados nos dois meses, pelas notinhas do casal.</Mudo>
+    </section>
   )
 }
 

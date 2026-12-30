@@ -69,6 +69,34 @@ export function pediuAssunto(texto: string): boolean {
 
 const cita = (t: string, nome: string | null) => !!nome && ` ${t.replace(/[^a-z0-9]+/g, ' ')} `.includes(` ${normalizar(nome).trim()} `)
 
+/** "quanto estava o café?", "qual o preço do leite?" */
+const PRECO = /\b(?:quanto\s+(?:e\s+que\s+)?(?:estava|tava|esta|ta|custa|custava|custou)|precos?\s+d[oae]s?)\s+/
+/** "o café subiu?", "a ração ficou mais cara?" */
+const SUBIU = /^(?:e\s+)?(?:o|a|os|as)\s+(.+?)\s+(?:(?:subiu|subiram|aumentou|aumentaram|baixou|baixaram|caiu|cairam)(?:\s+de\s+preco)?|(?:ficou|ficaram|esta|estao|ta|tao)\s+mais\s+(?:car|barat)[oa]s?)\s*\?*$/
+const SOBRA = /\s+(?:subiu|subiram|aumentou|mudou|caiu|baixou|hoje|agora|antes|no mercado|da ultima vez|na ultima (?:vez|compra)|(?:no )?(?:mes passado|ultimo mes))$/
+const CESTA = /\bcesta\b|\bprecos\b.*\b(?:subi|aument|mud|cai|baix)\w*|\b(?:subi|aument|mud|baix)\w*\b.*\bprecos\b|\b(?:mercado|compras?)\b.*\b(?:mais car[oa]s?|subiu|subiram|aumentou|aumentaram)\b/
+/** Não são itens de notinha */
+const NAO_ITEM = /^(?:contas?|fatura|saldo|dividas?|metas?|teto|aluguel|total|gastos?|tudo|isso|cestas?|mercado|compras?|precos?)\b/
+
+/** O item de que se fala, com os acentos da pessoa. null = não é pergunta de preço. */
+export function itemDaPergunta(texto: string): string | null {
+  const original = texto.normalize('NFC')
+  const t = normalizar(original)
+  const pede = t.match(PRECO)
+  const subiu = pede ? null : t.match(SUBIU)
+  if (!pede && !subiu) return null
+  let de = pede ? pede.index! + pede[0].length : t.indexOf(subiu![1])
+  let ate = pede ? t.length : de + subiu![1].length
+  const artigo = t.slice(de, ate).match(/^(?:(?:o|a|os|as|um|uma|do|da|de|dos|das|quilo|kg|litro)\s+)+/)
+  if (artigo) de += artigo[0].length
+  ate = de + t.slice(de, ate).replace(/[\s?.!]+$/, '').length
+  for (let m = t.slice(de, ate).match(SOBRA); m; m = t.slice(de, ate).match(SOBRA)) ate -= m[0].length
+  const nome = t.slice(de, ate)
+  if (!/[a-z]{2}/.test(nome) || NAO_ITEM.test(nome) || nome.split(' ').length > 6) return null
+  // Sem acentos o tamanho pode mudar (emoji): aí as posições não servem
+  return t.length === original.length ? original.slice(de, ate) : nome
+}
+
 type Contexto = { texto: string; hoje: string; categorias: CategoriaCaptura[]; parceiro: string | null }
 
 export function perguntaPorRegra({ texto, hoje, categorias, parceiro }: Contexto): Consulta | null {
@@ -91,7 +119,11 @@ export function perguntaPorRegra({ texto, hoje, categorias, parceiro }: Contexto
     return mes ? { funcao: 'itens_mercado', mes } : { funcao: 'fora', motivo: 'periodo' }
   }
 
-  if (!GASTO.test(t)) return null
+  if (!GASTO.test(t)) {
+    const nome = itemDaPergunta(texto)
+    if (nome) return { funcao: 'preco_item', nome }
+    return CESTA.test(t) ? { funcao: 'cesta_mes' } : null
+  }
   if (doOutro) return { funcao: 'fora', motivo: 'pessoa' }
   const funcao = NOS.test(t) ? 'casal_mes' : EU.test(t) ? 'meu_mes' : null
   if (!funcao) return null

@@ -120,6 +120,15 @@ describe('notinha', () => {
     expect('itens' in r && r.itens.map(i => [i.grupo, i.unidade, i.quantidade])).toEqual([['Outros', 'un', 1], ['Laticínios', 'kg', 1.235]])
   })
 
+  it('o nome já usado para o mesmo texto impresso vale; no prompt vão só nomes', async () => {
+    ia.mockResolvedValue({ ok: { legivel: true, loja: null, data: null, total_reais: 10, itens: [item, { ...item, nome_original: 'QJO', nome_padrao: 'Queijo', unidade: 'g', quantidade: 300 }] } })
+    const r = await lerNotinha(ctx, arquivo, { itens: [{ nome_original: 'lte int 1l', nome_padrao: 'Leite da casa 1 L', grupo: 'Bebidas' }], lojas: ['Super Bom'] })
+    expect('itens' in r && r.itens.map(i => [i.nome_padrao, i.grupo, i.quantidade, i.unidade])).toEqual([['Leite da casa 1 L', 'Bebidas', 6, 'un'], ['Queijo', 'Laticínios', 0.3, 'kg']])
+    const prompt = ia.mock.calls.at(-1)![0]
+    expect(prompt).toContain('["Leite da casa 1 L"]')
+    expect(prompt).not.toContain('lte int 1l')
+  })
+
   it.each([{ legivel: false }, { total_reais: null }, { total_reais: 0 }, { total_reais: 60_000 }])(
     'pede outra foto: %o', async nota => expect(await ler(nota)).toEqual({ falha: 'ilegivel' }),
   )

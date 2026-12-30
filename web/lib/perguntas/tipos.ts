@@ -1,5 +1,7 @@
 import type { Escopo } from '../captura/escopo'
 import type { Racha } from '../racha/dividir'
+import type { Cesta } from '../precos/cesta'
+import type { PrecoAchado } from '../precos/resumo'
 import type { Divida } from '../saldo'
 
 /** O que a IA e as regras podem escolher, e o que o código responde. Sem I/O e sem zod. */
@@ -16,6 +18,8 @@ export type Consulta =
   | { funcao: 'itens_mercado'; mes: string }
   | { funcao: 'ultimos'; n: number; escopo: Autoria; categoria_id: number | null }
   | { funcao: 'a_receber' }
+  | { funcao: 'preco_item'; nome: string }
+  | { funcao: 'cesta_mes' }
   | { funcao: 'fora'; motivo: Motivo }
 
 export type LinhaCategoria = { nome: string; emoji: string; centavos: number }
@@ -53,7 +57,16 @@ export type RespostaPergunta =
   | { tipo: 'itens'; mes: string; total: number; notinhas: number; grupos: LinhaGrupo[]; itens: LinhaItem[]; teto: Teto | null; rachada: boolean }
   | { tipo: 'ultimos'; gastos: GastoRecente[] }
   | { tipo: 'a_receber'; rachas: Racha[] }
+  /** Casal e pessoal separados: um nunca é comparado com o outro */
+  | { tipo: 'preco'; nome: string; achados: (PrecoAchado & { escopo: Escopo })[] }
+  | { tipo: 'cesta'; cesta: Cesta | null }
   | { tipo: 'fora'; motivo: Motivo }
 
 /** Diferença por unidade para a última compra do mesmo item */
-export type Variacao = { nome: string; unidade: string; centavos: number }
+export type Variacao = {
+  nome: string
+  unidade: string
+  centavos: number
+  /** Mudou mais de 3 vezes: deve ser erro de leitura */
+  conferir?: boolean
+}
