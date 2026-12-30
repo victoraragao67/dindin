@@ -4,6 +4,7 @@ import type { CategoriaCaptura } from '@/lib/captura/texto'
 import { todayBRTStr } from '@/lib/date'
 import { buscarSaldo, responderConsulta, variacoes, type Quem } from '@/lib/perguntas/buscar'
 import { escolherConsulta } from '@/lib/perguntas/escolher'
+import { continuavel, type Anterior } from '@/lib/perguntas/tipos'
 import { createClient } from '@/lib/supabase/server'
 import { getUser } from '@/lib/supabase/get-user'
 import { getCasal } from '@/lib/supabase/get-casal'
@@ -17,9 +18,23 @@ import { getCasal } from '@/lib/supabase/get-casal'
  */
 export const dynamic = 'force-dynamic'
 
+const mes = z.string().regex(/^20\d\d-(?:0[1-9]|1[0-2])-01$/)
+const categoria_id = z.number().int().positive().nullable()
+/** Função e filtros da última pergunta. Fora disto, a pergunta vale sozinha */
+const AnteriorSchema = z.discriminatedUnion('funcao', [
+  z.object({ funcao: z.literal('saldo_do_casal') }),
+  z.object({ funcao: z.literal('meu_mes'), mes, categoria_id }),
+  z.object({ funcao: z.literal('casal_mes'), mes, categoria_id }),
+  z.object({ funcao: z.literal('itens_mercado'), mes }),
+  z.object({ funcao: z.literal('ultimos'), n: z.number().int().min(1).max(20), escopo: z.enum(['todos', 'meus', 'casal', 'pessoal']), categoria_id }),
+  z.object({ funcao: z.literal('a_receber') }),
+  z.object({ funcao: z.literal('preco_item'), nome: z.string().min(1).max(80) }),
+  z.object({ funcao: z.literal('cesta_mes') }),
+]) satisfies z.ZodType<Anterior>
+
 const base = { usuario: z.string().uuid() }
 const Corpo = z.discriminatedUnion('acao', [
-  z.object({ ...base, acao: z.literal('perguntar'), texto: z.string().trim().min(1).max(500, 'Pergunta longa demais. Resuma em uma frase.') }),
+  z.object({ ...base, acao: z.literal('perguntar'), texto: z.string().trim().min(1).max(500, 'Pergunta longa demais. Resuma em uma frase.'), anterior: AnteriorSchema.nullish().catch(null) }),
   z.object({ ...base, acao: z.literal('saldo') }),
   z.object({ ...base, acao: z.literal('precos'), captura_id: z.string().uuid() }),
   // O resto destes é validado pela action
@@ -27,7 +42,7 @@ const Corpo = z.discriminatedUnion('acao', [
   z.object({ ...base, acao: z.literal('cancelar') }).passthrough(),
   z.object({
     ...base, acao: z.literal('teto'),
-    categoria_id: z.number().int().positive(), valor_centavos: z.number().int().positive().max(5_000_000), mes: z.string().regex(/^20\d\d-(?:0[1-9]|1[0-2])-01$/),
+    categoria_id: z.number().int().positive(), valor_centavos: z.number().int().positive().max(5_000_000), mes,
   }),
 ])
 
@@ -57,12 +72,13 @@ export async function POST(request: Request) {
       const { data, error } = await quem.db.from('categories').select('id, nome, aliases')
         .eq('casal_id', casal.casalId).eq('ativo', true).order('ordem')
       if (error) throw new Error(`banco ${error.code}`)
-      const consulta = await escolherConsulta(pedido.texto, quem.hoje, data as CategoriaCaptura[], casal.parceiro?.apelido ?? null)
-      return responder(await responderConsulta(quem, consulta))
+      const consulta = await escolherConsulta(pedido.texto, quem.hoje, data as CategoriaCaptura[], casal.parceiro?.apelido ?? null, pedido.anterior)
+      // A consulta volta para o aparelho poder continuar o assunto
+      return responder({ ...await responderConsulta(quem, consulta), ...(continuavel(consulta) && { consulta }) })
     }
 
-    const [ano, mes] = pedido.acao === 'teto' ? pedido.mes.split('-').map(Number) : []
-    const r = pedido.acao === 'teto' ? await salvarMeta(pedido.categoria_id, pedido.valor_centavos, mes, ano)
+    const [ano, doMes] = pedido.acao === 'teto' ? pedido.mes.split('-').map(Number) : []
+    const r = pedido.acao === 'teto' ? await salvarMeta(pedido.categoria_id, pedido.valor_centavos, doMes, ano)
       : pedido.acao === 'acertar' ? await acertarSaldo(pedido as unknown as Parameters<typeof acertarSaldo>[0])
       : await mudarCancelado(pedido as unknown as Parameters<typeof mudarCancelado>[0])
     return r.error !== undefined ? recusar(r.error) : responder(r.data)

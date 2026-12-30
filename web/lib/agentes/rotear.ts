@@ -9,7 +9,7 @@ import type { AgenteId } from './registro'
  * Não importar zod, Supabase ou IA aqui: entra no peso da abertura.
  */
 
-export type Destino = 'registro' | 'conta' | 'lista' | 'pergunta' | 'duvida'
+export type Destino = 'registro' | 'conta' | 'lista' | 'pergunta' | 'duvida' | 'papo' | 'falta_lista' | 'falta_contas'
 
 /** "1,5 kg", "500 g", "2 un": quantidade, nunca dinheiro */
 const MEDIDA = /\b\d+(?:[.,]\d+)?\s*(?:kg|quilos?|kilos?|g|gramas?|l|lt|litros?|ml|un|unidades?|duzias?)\b/g
@@ -32,6 +32,16 @@ export const MANDA_POR = /\b(?:poe|ponha|por|bota|botar|coloca|coloque|colocar|a
 const PERGUNTA = /\?\s*$|^\s*(?:e\s+)?(?:quant[oa]s?|quando|qual|quais|quem|onde|como|cade|por\s+que|sera|posso|podemos|da\s+(?:pra|para)|tem\s+como|vale\s+a\s+pena|o\s+que|devo|devemos)\b/
 /** Pedido sem cara de pergunta: "meus últimos gastos", "saldo", "me mostra os gastos de novembro" */
 const CONSULTA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|diz|diga|lista[r]?)\s+)?(?:(?:os?|as?|meus?|minhas?|nossos?|nossas?)\s+)*(?:(?:\d+\s+)?ultim[oa]s\s+(?:\w+\s+){0,2}(?:gastos|compras|registros)|ultimo\s+gasto|gastos\s+(?:d[eo]\s+(?:mes|casal|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)|recentes|pessoais)|saldo|precos?\s+d[oae]s?)\b|^falta(?:m|ndo)?\s+(?:alguem|algum\s+amigo|quem|amigos?)\b.*\bpagar\b/
+
+/** "Mostra mais", "e em novembro": continua a resposta de cima, mesmo sem "?" */
+const CONTINUA = /^(?:(?:me\s+)?(?:mostr[ae]r?|ver|quero(?:\s+ver)?)\s+)?mais$|^e\s+(?:em|n?o|de|n?este|n?esse)?\s*(?:mes(?:\s+(?:passado|anterior|retrasado))?|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)$/
+
+/** Conversa solta: resposta curta, sem perguntar se é gasto */
+const PAPO = /^(?:(?:muito\s+)?(?:obrigad[oa]|brigad[oa])|valeu|vlw|ok|okay|beleza|blz|certo|legal|show|perfeito|oi+e?|ola|opa|e\s+ai|tudo\s+bem|bom\s+dia|boa\s+(?:tarde|noite)|tchau|ate\s+(?:mais|logo|amanha))(?:\s+(?:dindin|xepa|boleto|mesmo|tudo\s+bem|bom\s+dia|obrigad[oa]|boa\s+(?:tarde|noite)))*$/
+
+/** Respondidas com o que já está no aparelho */
+const FALTA_LISTA = /^(?:o\s+)?que\s+(?:\w+\s+){0,2}?(?:falta(?:m|ndo)?|precisa(?:mos)?)\s+(?:de\s+)?(?:comprar|(?:n[ao]|d[ao])\s+(?:lista|mercado))$|^(?:o\s+)?que\s+(?:tem|ta|esta)\s+na\s+lista$/
+const FALTA_CONTAS = /^(?:que|quais|quantas)\s+(?:sao\s+as\s+)?contas?\s+(?:(?:ainda|que|do\s+mes)\s+)*(?:falta(?:m|ndo)?|(?:estao\s+|tem\s+)?(?:abertas?|em\s+aberto|pendentes?|esperando))(?:\s+(?:pagar|registrar|responder|este\s+mes))?$/
 
 const VERBO = /\b(?:e|esta|estou|ta|to|tem|tenho|temos|vai|vou|vamos|foi|era|quero|queria|quer|posso|pode|sei|acho|gosto|preciso|precisa|deu|fazer|ver|chegar|obrigad[oa]|oi|ola|sim|nao|\w{2,}(?:ei|ou|aram|eram|iram|amos|emos|ando|endo|indo))\b/
 
@@ -57,6 +67,11 @@ function temValor(t: string, agente: AgenteId, categorias: CategoriaCaptura[]): 
 
 export function rotear(texto: string, agente: AgenteId, categorias: CategoriaCaptura[], parceiro?: string | null): Destino {
   const t = normalizar(texto).trim()
+  const frase = t.replace(/[?!.,\s]+/g, ' ').trim()
+  if (PAPO.test(frase)) return 'papo'
+  if (FALTA_LISTA.test(frase)) return 'falta_lista'
+  if (FALTA_CONTAS.test(frase)) return 'falta_contas'
+  if (CONTINUA.test(frase)) return 'pergunta'
   // "Pode pôr café na lista?" é pedido, não pergunta
   const pergunta = (PERGUNTA.test(t) && !(MANDA_POR.test(t) && NA_LISTA.test(t)))
     // "últimos 10 gastos" conta gastos; "saldo do mercado 80" é um gasto

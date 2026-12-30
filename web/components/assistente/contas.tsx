@@ -1,9 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import type { AgenteId } from '@/lib/agentes/registro'
+import type { AgenteId, PersonaId } from '@/lib/agentes/registro'
 import { CHAVE_ASSINATURAS, type DadosCasca } from '@/lib/casca'
-import { diaPorExtenso, ordenar, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
+import { diaPorExtenso, ordenar, quandoVence, reais, type MesContas, type Proxima } from '@/lib/contas/agrupar'
 import { adiar, buscarMes, confirmar, lerRegistros, mudarModo, ouvirRegistros, pedir, separar, type Quem } from '@/lib/contas/estado'
 import { horaDeRevisar, pareceAssinatura, type Assinatura } from '@/lib/contas/assinaturas'
 import { contaDoTexto, DIA_MAX, diaDito, interpretarResposta } from '@/lib/contas/resposta'
@@ -35,6 +35,36 @@ export function responderConta(texto: string, dados: DadosCasca, aba: AgenteId, 
   if (r.tipo === 'confirmar') void confirmar(quem, r.conta, r.valor)
   else void adiar(quem, r.conta, r.tipo === 'amanha' ? 'amanha' : 'nunca')
   return ''
+}
+
+/** "Que contas faltam?", com o que já está no aparelho */
+export function ContasQueFaltam({ dados, hoje, onVer, onResumo }: {
+  dados: DadosCasca; hoje: string; onVer: () => void; onResumo: (resumo: string, quem: PersonaId) => void
+}) {
+  const mapa = useSyncExternalStore(ouvirRegistros, lerRegistros, lerRegistros)
+  const contas = ordenar(separar(dados.contas ?? [], mapa, hoje).abertas)
+  const frase = contas.length === 0 ? 'Nenhuma conta esperando resposta.'
+    : contas.length === 1 ? '1 conta esperando resposta:' : `${contas.length} contas esperando resposta:`
+  const resumo = [frase, contas.map(c => c.descricao).join(', ')].filter(Boolean).join(' ')
+  const avisar = useRef(onResumo)
+  avisar.current = onResumo
+  useEffect(() => avisar.current(resumo, 'boleto'), [resumo])
+  return (
+    <div role="status" className="flex flex-col gap-2.5">
+      <p className="text-base">{frase}</p>
+      {contas.length > 0 && (
+        <ul className="space-y-1.5 text-base">
+          {contas.map(c => (
+            <li key={`${c.template_id}|${c.competencia}`} className="flex justify-between gap-3">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{c.descricao}<span className="block text-sm" style={{ color: 'var(--muted)' }}>{quandoVence(c.vencimento, hoje)}</span></span>
+              <span className="shrink-0 font-semibold">{reais(c.valor_sugerido_centavos)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div><Claro onClick={onVer}>Ver as contas</Claro></div>
+    </div>
+  )
 }
 
 /** "Agora não" vale por 7 dias, neste aparelho */

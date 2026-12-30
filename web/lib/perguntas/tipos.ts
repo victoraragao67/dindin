@@ -13,14 +13,23 @@ export type Motivo = 'assunto' | 'periodo' | 'categoria' | 'pessoa'
 /** `mes`: primeiro dia, "2026-12-01" */
 export type Consulta =
   | { funcao: 'saldo_do_casal' }
-  | { funcao: 'meu_mes'; mes: string; categoria_id: number | null }
-  | { funcao: 'casal_mes'; mes: string; categoria_id: number | null }
+  /** `comparar`: o mês da pergunta anterior, quando esta só trocou o mês */
+  | { funcao: 'meu_mes'; mes: string; categoria_id: number | null; comparar?: string }
+  | { funcao: 'casal_mes'; mes: string; categoria_id: number | null; comparar?: string }
   | { funcao: 'itens_mercado'; mes: string }
   | { funcao: 'ultimos'; n: number; escopo: Autoria; categoria_id: number | null }
   | { funcao: 'a_receber' }
   | { funcao: 'preco_item'; nome: string }
   | { funcao: 'cesta_mes' }
+  /** "E em novembro?", sem pergunta anterior */
+  | { funcao: 'de_que'; mes: string }
+  /** Como usar o DinDin: o único texto que a IA escreve */
+  | { funcao: 'explicar'; texto: string }
   | { funcao: 'fora'; motivo: Motivo }
+
+/** A pergunta que pode ser continuada: função e filtros, nunca valores */
+export type Anterior = Exclude<Consulta, { funcao: 'fora' | 'explicar' | 'de_que' }>
+export const continuavel = (c: Consulta): c is Anterior => !['fora', 'explicar', 'de_que'].includes(c.funcao)
 
 export type LinhaCategoria = { nome: string; emoji: string; centavos: number }
 export type LinhaGrupo = {
@@ -45,21 +54,27 @@ export type GastoRecente = {
   racha?: { id: string; total: number } | null
   /** Só nos do casal: de quem é a parte de casa se nem todos participaram */
   pagador_id?: string
+  /** A captura de onde veio: é o id do gasto na conversa */
+  captura_id?: string
   divisao?: '50_50' | 'so_pagador' | 'so_outro' | 'customizada'
 }
 export type Teto = { categoria_id: number; nome: string; mes: string; atual: number | null; sugerido: number }
 
+export type Comparado = { mes: string; total: number }
+
 export type RespostaPergunta =
   /** `partes`: de onde vem o valor; `credor` é o apelido de quem tem a receber */
   | { tipo: 'saldo'; divida: Divida | null; partes: { nome: string; centavos: number; credor: string }[] }
-  | { tipo: 'meu'; mes: string; categoria: string | null; total: number; pessoal: number; casal: number; categorias: LinhaCategoria[] }
-  | { tipo: 'casal'; mes: string; categoria: string | null; total: number; categorias: LinhaCategoria[] }
+  | { tipo: 'meu'; mes: string; categoria: string | null; total: number; pessoal: number; casal: number; categorias: LinhaCategoria[]; comparado?: Comparado }
+  | { tipo: 'casal'; mes: string; categoria: string | null; total: number; categorias: LinhaCategoria[]; comparado?: Comparado }
   | { tipo: 'itens'; mes: string; total: number; notinhas: number; grupos: LinhaGrupo[]; itens: LinhaItem[]; teto: Teto | null; rachada: boolean }
   | { tipo: 'ultimos'; gastos: GastoRecente[] }
   | { tipo: 'a_receber'; rachas: Racha[] }
   /** Casal e pessoal separados: um nunca é comparado com o outro */
   | { tipo: 'preco'; nome: string; achados: (PrecoAchado & { escopo: Escopo })[] }
   | { tipo: 'cesta'; cesta: Cesta | null }
+  | { tipo: 'de_que'; mes: string }
+  | { tipo: 'explicar'; texto: string }
   | { tipo: 'fora'; motivo: Motivo }
 
 /** Diferença por unidade para a última compra do mesmo item */

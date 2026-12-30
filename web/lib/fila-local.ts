@@ -137,6 +137,8 @@ export type Armazem = {
 }
 
 const BANCO = 'dindin'
+/** A conversa fica em outro banco: subir a versão deste travaria com o app aberto em duas abas */
+export const BANCO_CONVERSA = 'dindin-conversa'
 const ULTIMO = 'ultimo-usuario'
 let aberto: Promise<IDBDatabase> | null = null
 
@@ -263,17 +265,21 @@ export async function contarNaoEnviados(): Promise<number> {
   return gastos + (usuario ? await listaPendente(usuario) : 0)
 }
 
-/** Ao sair da conta: fila, dados e o próprio banco. */
+const excluirBanco = (nome: string) => new Promise<void>(ok => {
+  const r = indexedDB.deleteDatabase(nome)
+  // Se outra aba segurar o arquivo, não trava a saída
+  r.onsuccess = r.onerror = r.onblocked = () => ok()
+})
+
+/** Ao sair da conta: a conversa, a fila, os dados e os próprios bancos. */
 export async function apagarTudo(): Promise<void> {
+  // Primeiro, para uma falha na fila não deixar a conversa no aparelho
+  await excluirBanco(BANCO_CONVERSA)
   await transacao<void>('fila', 'readwrite', s => { s.clear() })
   await transacao<void>('dados', 'readwrite', s => { s.clear() })
   ;(await banco()).close()
   aberto = null
-  await new Promise<void>(ok => {
-    const r = indexedDB.deleteDatabase(BANCO)
-    // Já está vazio; se outra aba segurar o arquivo, não trava a saída
-    r.onsuccess = r.onerror = r.onblocked = () => ok()
-  })
+  await excluirBanco(BANCO)
 }
 
 /* ── Subida ─────────────────────────────────────────────────── */

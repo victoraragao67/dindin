@@ -63,6 +63,7 @@
 - **O que é guardado:** só `/` e os arquivos de `/_next/static` que ela usa. Nunca Supabase nem `/api`.
 - **Dados do casal** (apelidos, categorias, tema, saldo) e a **fila de gastos** ficam no IndexedDB, chaveados por usuário, e somem ao sair da conta (`web/lib/fila-local.ts`, `web/lib/sair.ts`).
 - **Fila:** o `id` da captura nasce no aparelho; reenviar não duplica. Sobe ao abrir, focar ou voltar a conexão. O iPhone não sincroniza com o app fechado.
+- **Conversa:** o que a pessoa disse e a resposta ficam em outro banco local (`dindin-conversa`, `web/lib/conversa/historico.ts`), por 30 dias ou 300 mensagens. Nunca vão para o servidor, e somem ao sair da conta. Enquanto o gasto está na fila, quem o desenha é a fila; depois, a linha de mesmo `id`.
 - **Sessão:** `/` não passa pelo Supabase no middleware. `GET /api/casca` traz os dados e regrava o cookie da sessão pelo servidor.
 - **Push:** só o `push-sw.js`, em escopo próprio.
 - **Peso:** até 120 kB de JS na abertura. Formulário, `recharts` e `supabase-js` só sob demanda.

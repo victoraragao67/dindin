@@ -1,4 +1,5 @@
-import { agente, type AgenteId } from '@/lib/agentes/registro'
+import type { AgenteId, PersonaId } from '@/lib/agentes/registro'
+import { Assinatura } from './assinatura'
 
 /** Mensagem que não virou gasto, e o que o DinDin respondeu. Só na memória da tela. */
 export type Fala = {
@@ -8,7 +9,15 @@ export type Fala = {
   /** Aba em que foi escrita: a resposta aparece lá */
   agente: AgenteId
   /** `privada`: a lista é dos dois, e o texto parece ser só desta pessoa */
-  tipo: 'lista' | 'pergunta' | 'duvida' | 'privada'
+  tipo: 'lista' | 'pergunta' | 'duvida' | 'privada' | 'papo' | 'apresentar' | 'falta_lista' | 'falta_contas'
+    /** Correção de um gasto que já foi registrado; `alvo` é o id dele */
+    | 'registrado'
+  alvo?: string
+  /** Quem se apresenta */
+  personas?: PersonaId[]
+  /** O que foi respondido, para o histórico do aparelho, e por quem */
+  resumo?: string
+  quem?: PersonaId
   novos?: { id: string; nome: string }[]
   repetidos?: string[]
   desfeita?: boolean
@@ -24,8 +33,13 @@ type Props = {
   onDispensar: () => void
   onDesfazer: () => void
   onVerLista?: () => void
-  /** Resposta de uma pergunta */
+  /** A resposta, quando outro arquivo a desenha */
   children?: React.ReactNode
+}
+
+/** Quem assina aqui. As outras respostas assinam quando chegam. */
+const QUEM: Partial<Record<Fala['tipo'], PersonaId>> = {
+  lista: 'xepa', privada: 'xepa', falta_lista: 'xepa', falta_contas: 'boleto', duvida: 'dindin', papo: 'dindin', registrado: 'dindin',
 }
 
 const juntos = (nomes: string[]) => new Intl.ListFormat('pt-BR').format(nomes)
@@ -34,11 +48,18 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergu
   const { novos = [], repetidos = [] } = fala
   return (
     <div className="flex shrink-0 flex-col gap-3">
-      {comBalao && (
+      {comBalao && fala.texto && (
         <p
           className="max-w-[280px] self-end rounded-[20px] rounded-br-md px-4 py-3 text-base text-white [overflow-wrap:anywhere]"
           style={{ background: 'var(--acao)' }}
         >{fala.texto}</p>
+      )}
+      {QUEM[fala.tipo] && <Assinatura id={QUEM[fala.tipo]!} />}
+      {fala.tipo === 'registrado' && (
+        <div>
+          <p role="status" className="text-base">{fala.desfeita ? 'Desfazendo o gasto. Pode anotar de novo.' : 'Esse já foi registrado.'}</p>
+          {!fala.desfeita && <BotaoTexto onClick={onDesfazer}>Desfazer</BotaoTexto>}
+        </div>
       )}
       {fala.tipo === 'duvida' && (
         <div className="space-y-2.5">
@@ -61,9 +82,6 @@ export function FalaCartao({ fala, parceiro, comBalao, onGasto, onLista, onPergu
       )}
       {fala.tipo === 'lista' && (
         <section aria-label="Lista de compras" className="space-y-1.5 rounded-[22px] border p-[18px]" style={{ background: 'var(--card)', borderColor: 'var(--border)' }}>
-          <span className="inline-block rounded-full px-2.5 py-1 text-[13px] font-semibold text-white" style={{ background: agente('mercado').cor }}>
-            {agente('mercado').nome}
-          </span>
           <p role="status" className="text-base [overflow-wrap:anywhere]">
             {fala.desfeita ? 'Tirei da lista.' : [
               novos.length > 0 && `Na lista: ${juntos(novos.map(n => n.nome))}.`,

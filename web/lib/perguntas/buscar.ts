@@ -9,7 +9,7 @@ import { acharPreco } from '../precos/resumo'
 import { calcularSaldo } from '../saldo'
 import { compararPrecos, porCategoria, porGrupoDoMes, porItem, sugerirTeto } from './calcular'
 import { somarMeses } from './entender'
-import type { Consulta, GastoRecente, RespostaPergunta, Variacao } from './tipos'
+import type { Comparado, Consulta, GastoRecente, RespostaPergunta, Variacao } from './tipos'
 
 /**
  * Lê o banco com a sessão da pessoa (RLS ativa) e responde. Nunca service_role:
@@ -123,7 +123,7 @@ async function tetoDe({ db, casalId, hoje }: Omit<Quem, 'eu'>, notas: Nota[], me
 type Categoria = { nome: string } | { nome: string }[] | null
 type LinhaGasto = {
   id: string; descricao: string | null; valor_total_centavos: number; parcelas: number; data_compra: string; created_at: string
-  categories: Categoria; pagador_id?: string; divisao?: GastoRecente['divisao']; origem?: string
+  categories: Categoria; pagador_id?: string; divisao?: GastoRecente['divisao']; origem?: string; captura_id?: string | null
 }
 
 async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao: 'ultimos' }>): Promise<RespostaPergunta> {
@@ -135,16 +135,22 @@ async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao:
     return dadosDe(await q.order('data_compra', { ascending: false }).order('created_at', { ascending: false }).limit(c.n)) as unknown as LinhaGasto[]
   }
   const pessoais = async () => {
-    let q = db.from('gastos_pessoais').select(colunas).eq('user_id', eu).eq('cancelado', false)
+    let q = db.from('gastos_pessoais').select(`${colunas}, captura_id`).eq('user_id', eu).eq('cancelado', false)
     if (c.categoria_id !== null) q = q.eq('categoria_id', c.categoria_id)
     return dadosDe(await q.order('data_compra', { ascending: false }).order('created_at', { ascending: false }).limit(c.n)) as unknown as LinhaGasto[]
+  }
+  /** De qual captura veio cada gasto. Só marca o histórico do aparelho: sem isto, a resposta segue */
+  const capturasDe = async (ids: string[]) => {
+    const { data } = ids.length ? await db.from('capturas').select('id, expense_id').in('expense_id', ids) : { data: null }
+    return new Map((data ?? []).map(x => [x.expense_id as string, x.id as string]))
   }
   const [casal, meus, pessoas] = await Promise.all([
     c.escopo === 'pessoal' ? [] : doCasal(),
     c.escopo === 'casal' ? [] : pessoais(),
     db.from('users').select('id, apelido').then(dadosDe) as PromiseLike<{ id: string; apelido: string }[]>,
   ])
-  const [rCasal, rMeus] = await Promise.all([
+  const [capturas, rCasal, rMeus] = await Promise.all([
+    capturasDe(casal.map(g => g.id)),
     rachasDe(db, 'expense_id', casal.map(g => g.id)), rachasDe(db, 'gasto_pessoal_id', meus.map(g => g.id)),
   ])
   const rachaDe = (id: string) => {
@@ -157,7 +163,7 @@ async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao:
     gasto: {
       id: g.id, escopo, descricao: g.descricao, categoria: um(g.categories)?.nome ?? '', data: g.data_compra,
       centavos: g.valor_total_centavos, parcelas: g.parcelas, fixa: g.origem === 'recorrente', racha: rachaDe(g.id),
-      pagador_id: g.pagador_id, divisao: g.divisao,
+      pagador_id: g.pagador_id, divisao: g.divisao, captura_id: g.captura_id ?? capturas.get(g.id),
       pagador: escopo === 'casal' ? pessoas.find(p => p.id === g.pagador_id)?.apelido ?? null : null,
     },
   })
@@ -168,8 +174,17 @@ async function ultimos({ db, eu, casalId }: Quem, c: Extract<Consulta, { funcao:
   }
 }
 
+/** "E em novembro?": a mesma conta nos dois meses, para o código dizer a diferença */
+async function compararCom(q: Quem, { comparar, ...c }: Extract<Consulta, { funcao: 'casal_mes' | 'meu_mes' }>): Promise<{ comparado?: Comparado }> {
+  if (!comparar) return {}
+  const r = await responderConsulta(q, { ...c, mes: comparar })
+  return r.tipo === 'casal' || r.tipo === 'meu' ? { comparado: { mes: comparar, total: r.total } } : {}
+}
+
 export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaPergunta> {
   if (c.funcao === 'fora') return { tipo: 'fora', motivo: c.motivo }
+  if (c.funcao === 'de_que') return { tipo: 'de_que', mes: c.mes }
+  if (c.funcao === 'explicar') return { tipo: 'explicar', texto: c.texto }
   if (c.funcao === 'saldo_do_casal') return buscarSaldo(q.db)
   if (c.funcao === 'itens_mercado') return itensDoMes(q, c.mes)
   if (c.funcao === 'ultimos') return ultimos(q, c)
@@ -202,7 +217,7 @@ export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaP
     let v = q.db.from('v_gastos_por_categoria_mes').select('categoria_id, total_centavos').eq('mes', c.mes)
     if (c.categoria_id !== null) v = v.eq('categoria_id', c.categoria_id)
     const linhas = dadosDe(await v).map(l => ({ categoria_id: l.categoria_id, centavos: Number(l.total_centavos) }))
-    return { tipo: 'casal', mes: c.mes, categoria, total: linhas.reduce((s, l) => s + l.centavos, 0), categorias: porCategoria(linhas, categorias) }
+    return { tipo: 'casal', mes: c.mes, categoria, total: linhas.reduce((s, l) => s + l.centavos, 0), categorias: porCategoria(linhas, categorias), ...await compararCom(q, c) }
   }
 
   let v = q.db.from('v_meu_mes').select('origem, categoria_id, centavos').eq('mes', c.mes)
@@ -211,7 +226,7 @@ export async function responderConsulta(q: Quem, c: Consulta): Promise<RespostaP
   const soma = (origem: string) => linhas.filter(l => l.origem === origem).reduce((s, l) => s + l.centavos, 0)
   const pessoal = soma('pessoal')
   const casal = soma('casal')
-  return { tipo: 'meu', mes: c.mes, categoria, total: pessoal + casal, pessoal, casal, categorias: porCategoria(linhas, categorias) }
+  return { tipo: 'meu', mes: c.mes, categoria, total: pessoal + casal, pessoal, casal, categorias: porCategoria(linhas, categorias), ...await compararCom(q, c) }
 }
 
 /** Notinhas olhadas para achar a última vez de cada item */

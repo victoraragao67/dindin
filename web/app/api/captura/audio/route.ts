@@ -5,7 +5,7 @@ import type { ContaPendente } from '@/lib/contas/agrupar'
 import { rotear } from '@/lib/agentes/rotear'
 import { lerAudio } from '@/lib/captura/audio'
 import { receberArquivo, recusar, salvarLidos, type RespostaArquivo } from '@/lib/captura/receber'
-import { respostaDoCartao } from '@/lib/captura/resposta'
+import { correcaoDita, respostaDoCartao } from '@/lib/captura/resposta'
 import { todayBRTStr } from '@/lib/date'
 
 /**
@@ -32,7 +32,8 @@ export async function POST(request: Request) {
   }
 
   // Conta nova na tela, ou a pergunta do cartão respondida em voz alta: a reserva fica descartada
-  if (envio.respondendo && (envio.agente === 'contas' || respostaDoCartao(envio.respondendo, lido.transcricao, envio.ctx, todayBRTStr()))) {
+  if (envio.respondendo && (envio.agente === 'contas' || respostaDoCartao(envio.respondendo, lido.transcricao, envio.ctx, todayBRTStr())
+    || (envio.corrigir && correcaoDita(lido.transcricao, envio.ctx, todayBRTStr())))) {
     return Response.json({ resposta: lido.transcricao } satisfies RespostaArquivo)
   }
 

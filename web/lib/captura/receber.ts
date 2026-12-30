@@ -52,6 +52,8 @@ export type Envio = {
   escopo: Escopo
   /** O que faltava no cartão que perguntava. null = não havia pergunta */
   respondendo: Campo[] | null
+  /** Há um cartão na conversa: "na verdade foi 45" pode ser sobre ele */
+  corrigir: boolean
   /** Aba aberta ao gravar. Ausente em versão anterior do app: tudo é gasto */
   agente: AgenteId | null
   antiga: boolean
@@ -155,7 +157,7 @@ export async function receberArquivo(request: Request, tipo: TipoArquivo): Promi
 
   return {
     db, id, casalId: casal.casalId, usuario: user.id, escopo, antiga: !!antiga,
-    respondendo: !respondendo ? null : respondendo === '1' ? ['valor'] : CAMPOS.filter(c => respondendo.split(',').includes(c)), agente: agente ?? null,
+    respondendo: !respondendo ? null : respondendo === '1' ? ['valor'] : CAMPOS.filter(c => respondendo.split(',').includes(c)), corrigir: !!respondendo?.split(',').includes('corrigir'), agente: agente ?? null,
     arquivo: { mime, base64: bytes.toString('base64') }, ctx,
     criadoEm: principal?.created_at ?? reserva.data.created_at,
   }

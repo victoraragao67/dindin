@@ -1,16 +1,21 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { carregarRacha, type ModuloRacha } from '@/lib/agentes/registro'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { carregarRacha, PERSONAS, type ModuloRacha, type PersonaId } from '@/lib/agentes/registro'
 import type { DadosCasca } from '@/lib/casca'
 import { reais } from '@/lib/contas/agrupar'
+import { marcarCancelado } from '@/lib/conversa/historico'
 import { formatDate, todayBRTStr } from '@/lib/date'
 import { chamar } from '@/lib/fila-local'
 import { paraCampo, textoQuantidade } from '@/lib/notinha'
 import { destaque } from '@/lib/perguntas/calcular'
+import { continuar, VALE_MS } from '@/lib/perguntas/continuar'
+import { perguntaPorRegra } from '@/lib/perguntas/entender'
+import { FORA, fraseComparada, maiuscula, nomeDoMes as nomeDoMesEm, quemResponde, quemRespondeu, resumir } from '@/lib/perguntas/frases'
 import { fraseDaCesta, porUnidade } from '@/lib/precos/frases'
 import { parteDaCasa } from '@/lib/racha/dividir'
-import type { GastoRecente, LinhaCategoria, Motivo, RespostaPergunta, Teto } from '@/lib/perguntas/tipos'
+import type { Anterior, Comparado, GastoRecente, LinhaCategoria, Motivo, RespostaPergunta, Teto } from '@/lib/perguntas/tipos'
+import { Assinatura } from './assinatura'
 import { IconeCadeado, IconeCerto } from './icones'
 import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, SERIFA, Texto, valorValido } from './pecas'
 
@@ -37,34 +42,60 @@ type Props = {
   /** Algo foi registrado ou cancelado: o saldo pode ter mudado */
   onMudou: () => void
   onPerguntar: (texto: string) => void
+  /** Função e filtros da última resposta, para "e em novembro?". Só na memória */
+  assunto: MutableRefObject<Assunto | null>
+  /** Não puxa a tela se a pessoa estiver lendo o que veio antes */
+  podeRolar: () => boolean
+  onVerPrecos: () => void
+  onResumo: (resumo: string, quem: PersonaId) => void
 }
 
-export function Resposta({ id, texto, dados, onMudou, onPerguntar }: Props) {
+export type Assunto = { consulta: Anterior; em: number }
+
+export function Resposta({ id, texto, dados, onMudou, onPerguntar, assunto, podeRolar, onVerPrecos, onResumo }: Props) {
   const caixa = useRef<HTMLDivElement>(null)
   const usuario = dados.eu.id
   const [estado, setEstado] = useState<Estado | null>(() => { const r = respondidas.get(id); return r ? { ok: r } : null })
   const [vez, setVez] = useState(0)
+  // O assunto de quando a pessoa perguntou, não o de agora
+  const [anterior] = useState(() => (assunto.current && Date.now() - assunto.current.em < VALE_MS ? assunto.current.consulta : null))
+  const entregar = useRef(onResumo)
+  entregar.current = onResumo
+
+  // Sabendo pela regra, já diz quem está olhando
+  const [esperado] = useState(() => {
+    const c = { texto, hoje: todayBRTStr(), categorias: dados.categorias, parceiro: dados.parceiro?.apelido ?? null }
+    return quemResponde(perguntaPorRegra(c) ?? continuar(c, anterior))
+  })
 
   useEffect(() => {
     if (respondidas.has(id)) return
     let vivo = true
     setEstado(null)
-    void pedir<RespostaPergunta>({ acao: 'perguntar', usuario, texto }).then(r => {
-      if ('ok' in r) respondidas.set(id, r.ok)
+    void pedir<RespostaPergunta & { consulta?: Anterior }>({ acao: 'perguntar', usuario, texto, anterior }).then(r => {
+      if ('ok' in r) {
+        respondidas.set(id, r.ok)
+        if (r.ok.consulta) assunto.current = { consulta: r.ok.consulta, em: Date.now() }
+      }
       if (vivo) setEstado(r)
     })
     return () => { vivo = false }
-  }, [id, texto, usuario, vez])
+  }, [anterior, assunto, id, texto, usuario, vez])
 
   // A resposta é mais alta que o "Pensando…": mostra desde o começo dela
   const chegou = !!estado
-  useEffect(() => { if (chegou) caixa.current?.scrollIntoView({ block: 'start' }) }, [chegou])
+  const rolar = useRef(podeRolar)
+  rolar.current = podeRolar
+  useEffect(() => { if (chegou && rolar.current()) caixa.current?.scrollIntoView({ block: 'start' }) }, [chegou])
 
   const r = estado && 'ok' in estado ? estado.ok : null
+  const eu = dados.eu
+  useEffect(() => { if (r) entregar.current(resumir(r, eu, todayBRTStr()), quemRespondeu(r)) }, [eu, r])
   const p = { dados, usuario, onMudou }
   return (
     <div ref={caixa} aria-live="polite" className="flex shrink-0 flex-col gap-3.5">
-      {!estado && <p className="text-base motion-safe:animate-pulse" style={{ color: 'var(--muted)' }}>Procurando…</p>}
+      {!estado && <p className="text-base motion-safe:animate-pulse" style={{ color: 'var(--muted)' }}>{esperado ? `${PERSONAS[esperado].nome} está olhando…` : 'Procurando…'}</p>}
+      {estado && <Assinatura id={r ? quemRespondeu(r) : 'dindin'} />}
       {estado && 'erro' in estado && (
         <div>
           <Erro>{estado.erro}</Erro>
@@ -79,16 +110,15 @@ export function Resposta({ id, texto, dados, onMudou, onPerguntar }: Props) {
       {r?.tipo === 'a_receber' && <AReceber r={r} {...p} />}
       {r?.tipo === 'preco' && <Preco r={r} />}
       {r?.tipo === 'cesta' && <CestaMes r={r} />}
+      {(r?.tipo === 'preco' || r?.tipo === 'cesta') && <div><Claro onClick={onVerPrecos}>Ver os preços</Claro></div>}
+      {r?.tipo === 'explicar' && <p className="text-base [overflow-wrap:anywhere]">{r.texto}</p>}
+      {r?.tipo === 'de_que' && <DeQue mes={r.mes} dados={dados} onPerguntar={onPerguntar} />}
       {r?.tipo === 'fora' && <Fora motivo={r.motivo} dados={dados} casal={!!dados.parceiro} onPerguntar={onPerguntar} />}
     </div>
   )
 }
 
-/** "dezembro"; de outro ano, "dezembro de 2025" */
-function nomeDoMes(mes: string): string {
-  const nome = new Date(`${mes}T12:00:00Z`).toLocaleDateString('pt-BR', { month: 'long', timeZone: 'UTC' })
-  return mes.slice(0, 4) === todayBRTStr().slice(0, 4) ? nome : `${nome} de ${mes.slice(0, 4)}`
-}
+const nomeDoMes = (mes: string) => nomeDoMesEm(mes, todayBRTStr())
 const mesAnterior = (mes: string) => {
   const [a, m] = mes.split('-').map(Number)
   return new Date(Date.UTC(a, m - 2, 1)).toISOString().slice(0, 10)
@@ -103,6 +133,12 @@ const Mudo = ({ children }: { children: React.ReactNode }) => <p className="text
 const Linha = ({ nome, valor }: { nome: React.ReactNode; valor: string }) => (
   <div className="flex justify-between gap-3 text-[15px]"><dt className="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">{nome}</dt><dd className="shrink-0 font-semibold">{valor}</dd></div>
 )
+
+/** "E restaurante", sem "?": ainda é sobre a resposta de cima? */
+export function continuaAssunto(texto: string, dados: DadosCasca, assunto: Assunto | null): boolean {
+  if (!assunto || Date.now() - assunto.em >= VALE_MS || /^\s*é/i.test(texto.normalize('NFC'))) return false
+  return !!continuar({ texto, hoje: todayBRTStr(), categorias: dados.categorias, parceiro: dados.parceiro?.apelido ?? null }, assunto.consulta)
+}
 
 /* ── Saldo e PIX ────────────────────────────────────────────── */
 
@@ -193,6 +229,25 @@ function Saldo({ inicial, dados, usuario, onMudou }: Acao & { inicial: Tipo<'sal
   )
 }
 
+/** "Novembro de quê?" */
+function DeQue({ mes, dados, onPerguntar }: { mes: string; dados: DadosCasca; onPerguntar: (texto: string) => void }) {
+  const nome = nomeDoMes(mes)
+  const mercado = dados.categorias.find(c => /^(?:super)?mercado$/i.test(c.nome))?.nome
+  return (
+    <>
+      <p className="text-base">{maiuscula(nome)} de quê?</p>
+      <div className="flex flex-wrap gap-2">
+        {dados.parceiro && <Claro onClick={() => onPerguntar(`Quanto gastamos em ${nome}?`)}>Gasto do casal</Claro>}
+        <Claro onClick={() => onPerguntar(`Quanto eu gastei em ${nome}?`)}>Meu gasto</Claro>
+        <Claro onClick={() => onPerguntar(mercado ? `Quanto gastamos em ${mercado} em ${nome}?` : `O que compramos mais em ${nome}?`)}>Mercado</Claro>
+      </div>
+    </>
+  )
+}
+
+const Comparacao = ({ mes, total, com }: { mes: string; total: number; com?: Comparado }) =>
+  com ? <p className="text-base">{fraseComparada(mes, total, com, todayBRTStr())}</p> : null
+
 /* ── Quanto foi gasto ───────────────────────────────────────── */
 
 const Bola = ({ cor }: { cor: string }) => <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded" style={{ background: cor }} />
@@ -204,6 +259,7 @@ function MeuMes({ r }: { r: Tipo<'meu'> }) {
     <section aria-label="Quanto você gastou" className={`${CARTAO} flex flex-col gap-3.5`} style={CORES}>
       <p className="text-[15px]" style={{ color: 'var(--muted)' }}>Seu custo em {onde}</p>
       <Numero>{reais(r.total)}</Numero>
+      <Comparacao mes={r.mes} total={r.total} com={r.comparado} />
       {r.casal > 0 && r.pessoal > 0 && (
         <div aria-hidden="true" className="flex h-4 gap-1">
           <span className="rounded-[5px]" style={{ flex: r.casal, background: 'var(--acao)' }} />
@@ -227,6 +283,7 @@ function CasalMes({ r }: { r: Tipo<'casal'> }) {
     <section aria-label="Quanto o casal gastou" className={`${CARTAO} flex flex-col gap-3.5`} style={CORES}>
       <p className="text-[15px]" style={{ color: 'var(--muted)' }}>O casal em {onde}</p>
       <Numero>{reais(r.total)}</Numero>
+      <Comparacao mes={r.mes} total={r.total} com={r.comparado} />
       {!r.categoria && <Categorias linhas={r.categorias} aberta />}
       <Mudo>Só gastos do dia a dia. Contas fixas não entram.</Mudo>
     </section>
@@ -430,6 +487,7 @@ function Recente({ gasto: g, usuario, dados, onMudou }: Acao & { gasto: GastoRec
     if ('erro' in r) return setErro(r.erro)
     if (cancelado) cancelados.delete(g.id); else cancelados.add(g.id)
     setCancelado(!cancelado)
+    if (g.captura_id) void marcarCancelado(usuario, g.captura_id, !cancelado)
     if (g.escopo === 'casal') onMudou()
   }
 
@@ -517,13 +575,6 @@ function CestaMes({ r }: { r: Tipo<'cesta'> }) {
 }
 
 /* ── Fora da lista ──────────────────────────────────────────── */
-
-const FORA: Record<Motivo, string> = {
-  assunto:   'Isso eu ainda não sei responder.',
-  periodo:   'Só sei responder por mês, um de cada vez.',
-  categoria: 'Não achei essa categoria.',
-  pessoa:    'Só sei dizer o que é seu e o que é do casal.',
-}
 
 function Fora({ motivo, dados, casal, onPerguntar }: { motivo: Motivo; dados: DadosCasca; casal: boolean; onPerguntar: (texto: string) => void }) {
   const sei = [

@@ -9,6 +9,7 @@ import {
 } from '@/lib/contas/estado'
 import { paraCampo } from '@/lib/notinha'
 import { formatCurrency } from '@/lib/money'
+import { Assinatura } from './assinatura'
 import { IconeCerto } from './icones'
 import { CampoValor, CARTAO, Claro, CORES, Erro, Escuro, SERIFA, Texto, valorValido } from './pecas'
 
@@ -24,6 +25,7 @@ export function ContasPendentes({ dados, quem, titulo }: Props) {
   const contas = ordenar(abertas)
   return (
     <section id={ID_PENDENTES} aria-label="Contas esperando resposta" className="flex shrink-0 scroll-mt-2 flex-col gap-3.5">
+      {!titulo && <Assinatura id="boleto" />}
       {contas.length > 0 && (
         <h2 className={titulo ? 'text-[27px] font-semibold leading-tight tracking-tight' : 'text-base font-semibold'} style={titulo ? SERIFA : undefined}>
           {tituloPendentes(contas, quem.hoje)}
